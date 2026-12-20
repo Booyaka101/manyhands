@@ -34,6 +34,43 @@ _TOKEN_RE = re.compile(r"\S+")
 
 
 @dataclass(frozen=True, slots=True)
+class TokenConfidence:
+    """Per-token uncertainty summary extracted from model logits or logprobs.
+
+    :param top1_logprob: Natural log-probability (<= 0) of the chosen token.
+    :param margin: Gap ``log p(top1) - log p(top2)`` (>= 0); smaller means more ambiguous.
+    :param entropy: Shannon entropy ``-sum(p * log(p))`` in nats (>= 0).
+    :param text: Optional decoded surface text before word-level aggregation.
+    """
+
+    top1_logprob: float
+    margin: float
+    entropy: float
+    text: str = ""
+
+    def to_dict(self) -> dict[str, float | str]:
+        """Return a compact JSON-serialisable form for the transcript cache."""
+        payload: dict[str, float | str] = {
+            "top1_logprob": round(self.top1_logprob, 6),
+            "margin": round(self.margin, 6),
+            "entropy": round(self.entropy, 6),
+        }
+        if self.text:
+            payload["text"] = self.text
+        return payload
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, object]) -> TokenConfidence:
+        """Rebuild a token confidence record from its cached JSON form."""
+        return cls(
+            top1_logprob=float(payload["top1_logprob"]),  # type: ignore[arg-type]
+            margin=max(0.0, float(payload["margin"])),  # type: ignore[arg-type]
+            entropy=max(0.0, float(payload["entropy"])),  # type: ignore[arg-type]
+            text=str(payload.get("text") or ""),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class Token:
     """One whitespace-delimited token as one backend read it.
 
@@ -41,12 +78,14 @@ class Token:
     :param line: Zero-based index of the line this token was read on.
     :param start: Character offset of the token within its line.
     :param end: Character offset one past the end of the token within its line.
+    :param confidence: Optional per-token logprob margin and Shannon entropy.
     """
 
     text: str
     line: int
     start: int
     end: int
+    confidence: TokenConfidence | None = None
 
     @property
     def key(self) -> str:

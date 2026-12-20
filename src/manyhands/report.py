@@ -159,8 +159,11 @@ def _group_lines(slots: Sequence[Slot]) -> list[dict[str, Any]]:
 
 
 def _slot_data(slots: Sequence[Slot], backends: Sequence[str]) -> dict[str, Any]:
-    return {
-        str(slot.index): {
+    data: dict[str, Any] = {}
+    for slot in slots:
+        if not slot.flagged:
+            continue
+        entry: dict[str, Any] = {
             "line": slot.line,
             "bbox": list(slot.bbox) if slot.bbox else None,
             "agreement": round(slot.agreement, 4),
@@ -177,9 +180,14 @@ def _slot_data(slots: Sequence[Slot], backends: Sequence[str]) -> dict[str, Any]
                 for name in backends
             ],
         }
-        for slot in slots
-        if slot.flagged
-    }
+        if slot.uncertainty is not None:
+            entry["uncertainty"] = round(slot.uncertainty, 4)
+        if slot.mean_margin is not None:
+            entry["mean_margin"] = round(slot.mean_margin, 4)
+        if slot.mean_entropy is not None:
+            entry["mean_entropy"] = round(slot.mean_entropy, 4)
+        data[str(slot.index)] = entry
+    return data
 
 
 def _summary(result: PageResult) -> dict[str, Any]:

@@ -37,8 +37,10 @@ from manyhands.evaluate import (
 )
 from manyhands.glossary import Glossary, GlossaryError
 from manyhands.pipeline import (
+    PIPELINE_MODES,
     PageResult,
     PipelineError,
+    run_crop_cascade_pages,
     run_folder,
     run_payload,
     transcribe_pages,
@@ -70,6 +72,16 @@ NO_CACHE_HELP = "Ignore stored transcripts and re-run every model."
 TIMEOUT_HELP = "Seconds a model may spend generating one page, 0 for no limit."
 TARGET_CAPTURE_HELP = "Share of wrong characters the flags must catch to pass."
 TARGET_FLAG_HELP = "Share of words the flags must stay under to pass."
+MODE_HELP = (
+    "Transcription mode: 'page' (full-page ensemble, default) or 'crop-cascade' "
+    "(ink-segmented line crops with fast-to-heavy speculative escalation)."
+)
+UNCERTAINTY_HELP = (
+    "Combined uncertainty cutoff in [0, 1] replacing strict agreement < 1.0 flagging "
+    "(and controlling line escalation in crop-cascade mode)."
+)
+FAST_TIERS_HELP = "Number of fast-tier backends to run first in crop-cascade mode."
+LOGPROBS_HELP = "Capture per-token logprob margins and Shannon entropy during HF generation."
 
 
 def _use_utf8_output() -> None:
@@ -135,6 +147,11 @@ def _report_page(result: PageResult) -> None:
     total = len(result.ballot.slots)
     rate = (result.flagged / total * 100) if total else 0.0
     state = "blank" if result.blank else f"{result.flagged}/{total} flagged ({rate:.0f}%)"
+    if result.cascade is not None:
+        state += (
+            f" · cascade {result.cascade.lines_escalated}/{result.cascade.lines_total} "
+            "lines escalated"
+        )
     typer.echo(f"  {result.name}: {state}")
     for name, reason in result.dropped.items():
         typer.secho(f"    {name}: {reason}", fg=typer.colors.YELLOW)
@@ -177,16 +194,39 @@ def run(
     json_out: Annotated[
         Path | None, typer.Option("--json", help="Write a folder-level summary of the run as JSON.")
     ] = None,
+    mode: Annotated[str, typer.Option("--mode", help=MODE_HELP)] = "page",
+    uncertainty_threshold: Annotated[
+        float | None,
+        typer.Option("--uncertainty-threshold", min=0.0, max=1.0, help=UNCERTAINTY_HELP),
+    ] = None,
+    fast_tiers: Annotated[
+        int | None, typer.Option("--fast-tiers", min=1, help=FAST_TIERS_HELP)
+    ] = None,
+    logprobs: Annotated[
+        bool | None, typer.Option("--logprobs/--no-logprobs", help=LOGPROBS_HELP)
+    ] = None,
 ) -> None:
     """Transcribe every page in FOLDER with several models and report where they differ."""
+    if mode not in PIPELINE_MODES:
+        supported = ", ".join(PIPELINE_MODES)
+        raise _fail(f"unknown mode {mode!r}; expected one of: {supported}")
     workspace = folder / WORKSPACE_DIRNAME
     names = _backend_names(models, backends)
     if len(names) < 2:
         raise _fail("manyhands needs at least two backends; one model cannot disagree with itself.")
     _announce_licences(names)
 
+    collect_logprobs = (
+        logprobs
+        if logprobs is not None
+        else (mode == "crop-cascade" or uncertainty_threshold is not None)
+    )
     resolved, problems = resolve_backends(
-        names, workspace, allow_cached=not no_cache, timeout=page_timeout or None
+        names,
+        workspace,
+        allow_cached=not no_cache,
+        timeout=page_timeout or None,
+        collect_logprobs=collect_logprobs,
     )
     for problem in problems:
         _err(problem)
@@ -207,6 +247,9 @@ def run(
             workspace,
             glossary=lookup,
             reuse=not no_cache,
+            mode=mode,
+            uncertainty_threshold=uncertainty_threshold,
+            fast_count=fast_tiers,
             on_transcript=_report_transcript,
             on_page=_report_page,
         )
@@ -271,7 +314,11 @@ def confirm(
     except (OSError, json.JSONDecodeError) as exc:
         raise _fail(f"cannot read {agreement_path}: {exc}") from exc
 
-    slots = [entry for entry in payload.get("slots", []) if entry.get("agreement", 1.0) < 1.0]
+    slots = [
+        entry
+        for entry in payload.get("slots", [])
+        if entry.get("flagged", entry.get("agreement", 1.0) < 1.0)
+    ]
     if not slots:
         name = payload.get("page", agreement_path.parent.name)
         typer.echo(f"{name}: nothing to confirm, every backend agreed.")
@@ -428,13 +475,36 @@ def evaluate_command(
     target_flag: Annotated[
         float, typer.Option("--target-flag", min=0, max=1, help=TARGET_FLAG_HELP)
     ] = TARGET_FLAG,
+    mode: Annotated[str, typer.Option("--mode", help=MODE_HELP)] = "page",
+    uncertainty_threshold: Annotated[
+        float | None,
+        typer.Option("--uncertainty-threshold", min=0.0, max=1.0, help=UNCERTAINTY_HELP),
+    ] = None,
+    fast_tiers: Annotated[
+        int | None, typer.Option("--fast-tiers", min=1, help=FAST_TIERS_HELP)
+    ] = None,
+    logprobs: Annotated[
+        bool | None, typer.Option("--logprobs/--no-logprobs", help=LOGPROBS_HELP)
+    ] = None,
 ) -> None:
     """Score the flags against ALTO/PAGE-XML ground truth: error capture and flag rate."""
+    if mode not in PIPELINE_MODES:
+        supported = ", ".join(PIPELINE_MODES)
+        raise _fail(f"unknown mode {mode!r}; expected one of: {supported}")
     workspace = dataset / WORKSPACE_DIRNAME
     names = _backend_names(models, backends)
     _announce_licences(names)
+    collect_logprobs = (
+        logprobs
+        if logprobs is not None
+        else (mode == "crop-cascade" or uncertainty_threshold is not None)
+    )
     resolved, problems = resolve_backends(
-        names, workspace, allow_cached=not no_cache, timeout=page_timeout or None
+        names,
+        workspace,
+        allow_cached=not no_cache,
+        timeout=page_timeout or None,
+        collect_logprobs=collect_logprobs,
     )
     for problem in problems:
         _err(problem)
@@ -467,27 +537,59 @@ def evaluate_command(
     if not scored_pages:
         raise _fail("no pages could be scored: every ground-truth file was unreadable or empty.")
 
-    try:
-        transcribed = transcribe_pages(
-            scored_pages, resolved, workspace, reuse=not no_cache, on_transcript=_report_transcript
-        )
-    except BackendUnavailable as exc:
-        raise _fail(str(exc), code=3) from exc
-
     score = DatasetScore()
     stems = [path.stem for _, path in scored_pages]
-    results = []
-    for (name, image_path), transcripts in zip(scored_pages, transcribed, strict=True):
-        result = vote_page(name, image_path, transcripts)
-        results.append(result)
-        if out is not None:
-            write_page(result, out, stems)
-        page_score = score_page(name, result.ballot, truths[image_path])
-        score.pages.append(page_score)
-        typer.echo(
-            f"  {name}: capture {page_score.capture_rate:.0%}, "
-            f"flag {page_score.flag_rate:.0%}, CER {page_score.cer:.1%}"
-        )
+    results: list[PageResult] = []
+    if mode == "crop-cascade":
+        try:
+            results = run_crop_cascade_pages(
+                scored_pages,
+                resolved,
+                workspace,
+                reuse=not no_cache,
+                uncertainty_threshold=uncertainty_threshold,
+                fast_count=fast_tiers,
+                on_transcript=_report_transcript,
+            )
+        except BackendUnavailable as exc:
+            raise _fail(str(exc), code=3) from exc
+        for result in results:
+            if out is not None:
+                write_page(result, out, stems)
+            page_score = score_page(result.name, result.ballot, truths[result.image_path])
+            score.pages.append(page_score)
+            typer.echo(
+                f"  {result.name}: capture {page_score.capture_rate:.0%}, "
+                f"flag {page_score.flag_rate:.0%}, CER {page_score.cer:.1%}"
+            )
+    else:
+        try:
+            transcribed = transcribe_pages(
+                scored_pages,
+                resolved,
+                workspace,
+                reuse=not no_cache,
+                on_transcript=_report_transcript,
+            )
+        except BackendUnavailable as exc:
+            raise _fail(str(exc), code=3) from exc
+
+        for (name, image_path), transcripts in zip(scored_pages, transcribed, strict=True):
+            result = vote_page(
+                name,
+                image_path,
+                transcripts,
+                uncertainty_threshold=uncertainty_threshold,
+            )
+            results.append(result)
+            if out is not None:
+                write_page(result, out, stems)
+            page_score = score_page(name, result.ballot, truths[image_path])
+            score.pages.append(page_score)
+            typer.echo(
+                f"  {name}: capture {page_score.capture_rate:.0%}, "
+                f"flag {page_score.flag_rate:.0%}, CER {page_score.cer:.1%}"
+            )
 
     if not score.pages:
         raise _fail("no pages could be scored.")

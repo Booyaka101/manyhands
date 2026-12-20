@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from manyhands.align import Column
-from manyhands.text import Token, normalise
+from manyhands.backends import model_family
+from manyhands.text import Token, TokenConfidence, normalise
 
 #: Agreement below this is drawn red in the report.
 RED_BAND = 0.5
@@ -15,6 +17,21 @@ RED_BAND = 0.5
 #: Agreement up to and including this is amber. Four backends out of five is 0.8 and is
 #: meant to read as amber, so the top of the band is inclusive and the bottom is not.
 AMBER_BAND = 0.8
+
+#: Default combined uncertainty cutoff for calibrated flagging.
+DEFAULT_UNCERTAINTY_THRESHOLD = 0.35
+
+#: Scale (in nats) converting top-2 logprob margin ``log p1 - log p2`` into ``[0, 1]``.
+MARGIN_SCALE = 1.5
+
+#: Scale (in nats) converting Shannon entropy ``-sum(p log p)`` into ``[0, 1]``.
+ENTROPY_SCALE = 1.0
+
+#: Weight on margin uncertainty vs Shannon entropy inside per-token logprob uncertainty.
+MARGIN_WEIGHT = 0.65
+
+#: Modest correlation uncertainty floor when >=2 voters all belong to a single model family.
+SAME_FAMILY_FLOOR = 0.15
 
 #: The label a slot carries when a backend read nothing there.
 NULL_READING = ""
@@ -51,20 +68,41 @@ class Slot:
     contested: bool = False
     confirmed: bool = False
     bbox: tuple[int, int, int, int] | None = None
+    uncertainty: float | None = None
+    uncertainty_threshold: float | None = None
+    mean_margin: float | None = None
+    mean_entropy: float | None = None
+    family_agreement: float | None = None
 
     @property
     def flagged(self) -> bool:
-        """Return True when the backends did not agree unanimously."""
+        """Return True when this slot should be reviewed by a human.
+
+        Without calibration metadata this falls back to ``agreement < 1.0``. When an
+        explicit ``uncertainty_threshold`` is set, the calibrated uncertainty replaces
+        the strict ``agreement < 1.0`` cliff; when logprob uncertainty is present without
+        an explicit threshold, both disagreements and uncertain unanimous tokens are flagged.
+        """
+        if self.uncertainty is not None and self.uncertainty_threshold is not None:
+            return self.uncertainty >= self.uncertainty_threshold
+        if self.uncertainty is not None:
+            return self.agreement < 1.0 or self.uncertainty >= DEFAULT_UNCERTAINTY_THRESHOLD
         return self.agreement < 1.0
 
     @property
     def band(self) -> str:
         """Return the highlight band name for this slot."""
-        if self.agreement >= 1.0:
+        if not self.flagged:
             return "ok"
-        if self.agreement < RED_BAND:
+        if self.uncertainty is not None and self.uncertainty_threshold is not None:
+            effective = 1.0 - self.uncertainty
+        elif self.uncertainty is not None:
+            effective = min(self.agreement, 1.0 - self.uncertainty)
+        else:
+            effective = self.agreement
+        if effective < RED_BAND:
             return "red"
-        if self.agreement <= AMBER_BAND:
+        if effective <= AMBER_BAND:
             return "amber"
         return "pale"
 
@@ -83,11 +121,42 @@ class Ballot:
     blank: bool = False
 
 
+def token_uncertainty(confidence: TokenConfidence) -> float:
+    """Convert one token's logprob margin and Shannon entropy into an uncertainty in ``[0, 1]``."""
+    margin_u = math.exp(-max(0.0, confidence.margin) / MARGIN_SCALE)
+    entropy_u = 1.0 - math.exp(-max(0.0, confidence.entropy) / ENTROPY_SCALE)
+    score = MARGIN_WEIGHT * margin_u + (1.0 - MARGIN_WEIGHT) * entropy_u
+    return min(1.0, max(0.0, score))
+
+
+def cross_family_weights(
+    backends: Sequence[str],
+    families: Mapping[str, str] | None = None,
+) -> tuple[dict[str, float], int]:
+    """Return per-backend weights giving each distinct model family equal total weight.
+
+    Correlated models sharing a vision-language backbone split one family's weight rather
+    than counting as independent corroboration.
+
+    :returns: ``(weights_by_backend, unique_family_count)``.
+    """
+    resolved = {
+        name: (families[name] if families and name in families else model_family(name))
+        for name in backends
+    }
+    sizes = Counter(resolved.values())
+    weights = {name: 1.0 / sizes[resolved[name]] for name in backends}
+    return weights, len(sizes)
+
+
 def tally(
     columns: Sequence[Column],
     backends: Sequence[str],
     *,
     glossary: dict[str, str] | None = None,
+    families: Mapping[str, str] | None = None,
+    uncertainty_threshold: float | None = None,
+    calibrate: bool = False,
 ) -> Ballot:
     """Vote every column of an aligned lattice.
 
@@ -95,12 +164,30 @@ def tally(
     :param backends: Backend names in rank order, one per stream and all distinct;
         earlier names win ties.
     :param glossary: Normalised variant key to the reading a human accepted for it.
+    :param families: Optional mapping from backend name to model-family identifier for
+        cross-family weighting. Defaults to :func:`manyhands.backends.model_family`.
+    :param uncertainty_threshold: Optional threshold in ``[0, 1]`` replacing the strict
+        ``agreement < 1.0`` flagging cliff with combined uncertainty calibration.
+    :param calibrate: Compute calibrated uncertainty even when no token logprobs or
+        explicit threshold are supplied.
     :returns: The voted page.
     """
     accepted = glossary or {}
+    weights, unique_families = cross_family_weights(backends, families)
     slots: list[Slot] = []
     for index, column in enumerate(columns):
-        slots.append(_vote_column(index, column, backends, accepted))
+        slots.append(
+            _vote_column(
+                index,
+                column,
+                backends,
+                accepted,
+                weights=weights,
+                unique_families=unique_families,
+                uncertainty_threshold=uncertainty_threshold,
+                calibrate=calibrate or families is not None,
+            )
+        )
     return Ballot(slots=slots, backends=list(backends), blank=not slots)
 
 
@@ -109,6 +196,11 @@ def _vote_column(
     column: Column,
     backends: Sequence[str],
     accepted: dict[str, str],
+    *,
+    weights: Mapping[str, float],
+    unique_families: int,
+    uncertainty_threshold: float | None,
+    calibrate: bool,
 ) -> Slot:
     readings: dict[str, Token | None] = {
         name: column.token(stream) for stream, name in enumerate(backends)
@@ -120,10 +212,60 @@ def _vote_column(
     leaders = sorted(reading for reading, count in counts.items() if count == top)
     consensus = _break_tie(leaders, groups, accepted) if len(leaders) > 1 else leaders[0]
 
-    # A human confirmation outranks the vote, but only where the backends actually
-    # disagreed; a unanimous slot was never in question.
-    human = accepted.get(variant_key(counts)) if agreement < 1.0 else None
     winning = groups.get(consensus)
+    winners = [backends[rank] for rank, _ in winning or []]
+
+    has_logprobs = any(
+        token is not None and token.confidence is not None for token in readings.values()
+    )
+    should_calibrate = calibrate or has_logprobs or uncertainty_threshold is not None
+
+    uncertainty: float | None = None
+    mean_margin: float | None = None
+    mean_entropy: float | None = None
+    family_agreement: float | None = None
+
+    if should_calibrate and backends:
+        total_weight = sum(weights[name] for name in backends)
+        win_weight = sum(weights[name] for name in winners)
+        family_agreement = (win_weight / total_weight) if total_weight > 0.0 else 0.0
+        disagreement = max(0.0, min(1.0, 1.0 - family_agreement))
+        if len(backends) >= 2 and unique_families == 1 and not has_logprobs:
+            disagreement = max(disagreement, SAME_FAMILY_FLOOR)
+
+        # Prefer confidences from winning backends; fall back to any backend with logprobs.
+        conf_items: list[tuple[float, TokenConfidence]] = [
+            (weights[name], readings[name].confidence)  # type: ignore[misc]
+            for name in winners
+            if readings[name] is not None and readings[name].confidence is not None
+        ]
+        if not conf_items:
+            conf_items = [
+                (weights[name], token.confidence)
+                for name, token in readings.items()
+                if token is not None and token.confidence is not None
+            ]
+
+        logprob_u = 0.0
+        if conf_items:
+            conf_weight = sum(weight for weight, _ in conf_items)
+            logprob_u = sum(weight * token_uncertainty(conf) for weight, conf in conf_items) / conf_weight
+            mean_margin = sum(weight * conf.margin for weight, conf in conf_items) / conf_weight
+            mean_entropy = sum(weight * conf.entropy for weight, conf in conf_items) / conf_weight
+
+        # Noisy-OR union: either cross-family disagreement OR low token logprob confidence
+        # independently raises uncertainty, catching correlated unanimous mistakes.
+        uncertainty = min(1.0, max(0.0, 1.0 - (1.0 - disagreement) * (1.0 - logprob_u)))
+
+    # A human confirmation outranks the vote whenever the slot is in question;
+    # an unflagged unanimous slot is never marked confirmed.
+    slot_in_question = agreement < 1.0 or (
+        uncertainty is not None
+        and uncertainty >= (
+            uncertainty_threshold if uncertainty_threshold is not None else DEFAULT_UNCERTAINTY_THRESHOLD
+        )
+    )
+    human = accepted.get(variant_key(counts)) if slot_in_question else None
     if human is not None:
         consensus = human
 
@@ -134,9 +276,14 @@ def _vote_column(
         votes=dict(counts.most_common()),
         readings=readings,
         line=_consensus_line(winning, readings),
-        winners=[backends[rank] for rank, _ in winning or []],
+        winners=winners,
         contested=len(leaders) > 1,
         confirmed=human is not None,
+        uncertainty=uncertainty,
+        uncertainty_threshold=uncertainty_threshold,
+        mean_margin=mean_margin,
+        mean_entropy=mean_entropy,
+        family_agreement=family_agreement,
     )
 
 

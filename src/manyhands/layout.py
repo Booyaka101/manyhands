@@ -40,6 +40,15 @@ _COLUMN_INK_FRACTION = 0.1
 #: Bands thinner than this share of the profiled page height are specks, not lines.
 _MIN_BAND_FRACTION = 0.004
 
+#: Default horizontal and vertical padding (in pixels) added around each line crop.
+CROP_PAD_X = 16
+CROP_PAD_Y = 8
+
+#: Default maximum line-crop dimensions handed to a VLM in crop-cascade mode.
+#: Bounding crop resolution prevents high-res full-page VRAM spikes (e.g. dots.ocr-1.5).
+LINE_CROP_MAX_WIDTH = 1600
+LINE_CROP_MAX_HEIGHT = 256
+
 
 @dataclass(frozen=True, slots=True)
 class Band:
@@ -49,6 +58,22 @@ class Band:
     y: int
     width: int
     height: int
+
+
+@dataclass(frozen=True, slots=True)
+class LineCrop:
+    """One segmented horizontal line crop ready for VLM inference.
+
+    :param index: Zero-based reading-order index on the page.
+    :param band: Detected ink band in original page coordinates.
+    :param crop_box: Padded ``(left, top, right, bottom)`` crop box in original page pixels.
+    :param image: Cropped RGB line image, downscaled if larger than max crop dimensions.
+    """
+
+    index: int
+    band: Band
+    crop_box: tuple[int, int, int, int]
+    image: Image.Image
 
 
 def detect_bands(image: Image.Image) -> list[Band]:
@@ -189,6 +214,103 @@ def _runs(mask: np.ndarray, *, gap: int) -> list[tuple[int, int]]:
     starts = np.concatenate(([indices[0]], indices[breaks + 1]))
     stops = np.concatenate((indices[breaks], [indices[-1]])) + 1
     return [(int(start), int(stop)) for start, stop in zip(starts, stops, strict=True)]
+
+
+def segment_line_crops(
+    image: Image.Image,
+    *,
+    pad_x: int = CROP_PAD_X,
+    pad_y: int = CROP_PAD_Y,
+    max_width: int = LINE_CROP_MAX_WIDTH,
+    max_height: int = LINE_CROP_MAX_HEIGHT,
+) -> list[LineCrop]:
+    """Segment a page into padded, reading-order horizontal line crops before VLM inference.
+
+    Uses :func:`detect_bands` to locate ink line bands, sorts them in top-to-bottom
+    reading order, pads each band while clamping vertical padding to midpoints between
+    adjacent lines so neighbouring baselines do not bleed in, and caps output dimensions
+    to keep vision-encoder memory bounded.
+
+    :param image: The page image to segment.
+    :param pad_x: Horizontal padding in pixels added to each side of a band.
+    :param pad_y: Vertical padding in pixels added above and below a band.
+    :param max_width: Maximum crop width in pixels (0 or None disables width cap).
+    :param max_height: Maximum crop height in pixels (0 or None disables height cap).
+    :returns: Segmented line crops in reading order. Empty for a blank page.
+    """
+    bands = sorted(detect_bands(image), key=lambda band: (band.y, band.x))
+    if not bands:
+        return []
+
+    crops: list[LineCrop] = []
+    for index, band in enumerate(bands):
+        band_top = max(0, band.y)
+        band_bottom = min(image.height, band.y + band.height)
+        band_left = max(0, band.x)
+        band_right = min(image.width, band.x + band.width)
+        if band_right <= band_left or band_bottom <= band_top:
+            continue
+
+        upper_limit = 0
+        if index > 0:
+            prev = bands[index - 1]
+            prev_bottom = prev.y + prev.height
+            upper_limit = (prev_bottom + band_top) // 2 if prev_bottom <= band_top else band_top
+
+        lower_limit = image.height
+        if index + 1 < len(bands):
+            nxt = bands[index + 1]
+            lower_limit = (band_bottom + nxt.y) // 2 if nxt.y >= band_bottom else band_bottom
+
+        left = max(0, band_left - max(0, pad_x))
+        right = min(image.width, band_right + max(0, pad_x))
+        top = max(upper_limit, band_top - max(0, pad_y))
+        bottom = min(lower_limit, band_bottom + max(0, pad_y))
+        if right <= left or bottom <= top:
+            continue
+
+        crop = image.crop((left, top, right, bottom)).convert("RGB")
+        scale = 1.0
+        if max_width and crop.width > max_width:
+            scale = min(scale, max_width / crop.width)
+        if max_height and crop.height > max_height:
+            scale = min(scale, max_height / crop.height)
+        if scale < 1.0:
+            crop = crop.resize(
+                (max(1, round(crop.width * scale)), max(1, round(crop.height * scale))),
+                resample=Image.Resampling.LANCZOS,
+            )
+
+        crops.append(
+            LineCrop(
+                index=len(crops),
+                band=band,
+                crop_box=(left, top, right, bottom),
+                image=crop,
+            )
+        )
+    return crops
+
+
+def place_line_slots(
+    lines: Sequence[Sequence[str]], bands: Sequence[Band]
+) -> list[list[tuple[int, int, int, int]]]:
+    """Place words on exact 1-to-1 segmented line bands (used by ``crop-cascade`` mode).
+
+    Unlike :func:`place_slots`, each line ``i`` was transcribed directly from ``bands[i]``,
+    so its words are tiled directly across that band without proportional ribbon sharing.
+
+    :param lines: Consensus words per segmented line, in reading order.
+    :param bands: Segmented line bands matching ``lines``.
+    :returns: One ``(x, y, width, height)`` box per word, grouped as ``lines`` was.
+    """
+    if not bands:
+        return [[] for _ in lines]
+    placed: list[list[tuple[int, int, int, int]]] = []
+    for index, words in enumerate(lines):
+        band = bands[min(index, len(bands) - 1)]
+        placed.append(_lay_out(words, [band]))
+    return placed
 
 
 def place_slots(

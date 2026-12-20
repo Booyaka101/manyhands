@@ -8,8 +8,17 @@ import pytest
 
 from conftest import FENWICK_LINE, stream, vote
 from manyhands.align import align
-from manyhands.text import Token
-from manyhands.vote import Ballot, Slot, group_by_line, render_consensus, tally, variant_key
+from manyhands.text import Token, TokenConfidence
+from manyhands.vote import (
+    Ballot,
+    Slot,
+    cross_family_weights,
+    group_by_line,
+    render_consensus,
+    tally,
+    token_uncertainty,
+    variant_key,
+)
 
 FIVE = ["model-a", "model-b", "model-c", "model-d", "model-e"]
 
@@ -237,4 +246,100 @@ def test_a_line_the_vote_emptied_is_left_out_of_the_consensus_text():
     ]
 
     assert render_consensus(Ballot(slots=slots)) == "alpha"
+
+
+def test_unanimous_but_uncertain_logprob_margin_is_flagged():
+    """Correlated VLMs agreeing on a low-margin word must still be flagged for review."""
+    confident = TokenConfidence(top1_logprob=-0.01, margin=6.0, entropy=0.02)
+    uncertain = TokenConfidence(top1_logprob=-0.65, margin=0.15, entropy=1.10)
+
+    def annotated(surname_conf: TokenConfidence) -> list[Token]:
+        return [
+            Token("John", 0, 0, 4, confidence=confident),
+            Token("Renwick", 0, 5, 12, confidence=surname_conf),
+        ]
+
+    ballot = vote([annotated(uncertain), annotated(uncertain), annotated(uncertain)], ["a", "b", "c"])
+    first, surname_slot = ballot.slots
+
+    assert first.agreement == 1.0
+    assert first.flagged is False
+    assert first.band == "ok"
+
+    assert surname_slot.agreement == 1.0
+    assert surname_slot.uncertainty is not None
+    assert surname_slot.uncertainty > 0.7
+    assert surname_slot.flagged is True
+    assert surname_slot.band == "red"
+    assert surname_slot.mean_margin == pytest.approx(0.15)
+    assert surname_slot.mean_entropy == pytest.approx(1.10)
+
+
+def test_combined_uncertainty_threshold_replaces_strict_agreement_cliff():
+    confident = TokenConfidence(top1_logprob=-0.005, margin=7.0, entropy=0.01)
+    uncertain = TokenConfidence(top1_logprob=-0.70, margin=0.10, entropy=1.20)
+
+    # 4 of 5 agree on "alpha" with very confident logprobs -> uncertainty ~0.21 (< 0.35).
+    # All 5 agree on "beta" with low margin -> uncertainty ~0.82 (>= 0.35).
+    streams = [
+        [Token("alpha", 0, 0, 5, confident), Token("beta", 0, 6, 10, uncertain)],
+        [Token("alpha", 0, 0, 5, confident), Token("beta", 0, 6, 10, uncertain)],
+        [Token("alpha", 0, 0, 5, confident), Token("beta", 0, 6, 10, uncertain)],
+        [Token("alpha", 0, 0, 5, confident), Token("beta", 0, 6, 10, uncertain)],
+        [Token("alphe", 0, 0, 5, confident), Token("beta", 0, 6, 10, uncertain)],
+    ]
+    ballot = vote(streams, FIVE, uncertainty_threshold=0.35)
+
+    assert ballot.slots[0].agreement == pytest.approx(0.8)
+    assert ballot.slots[0].flagged is False
+    assert ballot.slots[0].band == "ok"
+
+    assert ballot.slots[1].agreement == pytest.approx(1.0)
+    assert ballot.slots[1].flagged is True
+    assert ballot.slots[1].band == "red"
+
+
+def test_cross_family_weighting_downweights_correlated_sibling_models():
+    backends = ["allenai/olmOCR-2-7B-1025", "nanonets/Nanonets-OCR2-3B", "PaddlePaddle/PaddleOCR-VL-1.5"]
+    weights, unique = cross_family_weights(backends)
+
+    assert unique == 2
+    assert weights["allenai/olmOCR-2-7B-1025"] == pytest.approx(0.5)
+    assert weights["nanonets/Nanonets-OCR2-3B"] == pytest.approx(0.5)
+    assert weights["PaddlePaddle/PaddleOCR-VL-1.5"] == pytest.approx(1.0)
+
+    # Both Qwen siblings agree on "Renwick", Paddle dissents with "Fenwick":
+    # raw agreement is 2/3 (0.67), but cross-family agreement is only 1.0/2.0 = 0.50.
+    correlated = vote(
+        [stream("Renwick"), stream("Renwick"), stream("Fenwick")],
+        backends,
+        calibrate=True,
+    ).slots[0]
+    # Independent families (1 Qwen + 1 Paddle) agree on "Fenwick" against 1 Qwen dissenter:
+    # cross-family agreement is 1.5/2.0 = 0.75 (lower uncertainty).
+    independent = vote(
+        [stream("Fenwick"), stream("Renwick"), stream("Fenwick")],
+        backends,
+        calibrate=True,
+    ).slots[0]
+
+    assert correlated.family_agreement == pytest.approx(0.5)
+    assert independent.family_agreement == pytest.approx(0.75)
+    assert correlated.uncertainty > independent.uncertainty
+
+
+def test_calibrated_voting_gracefully_falls_back_when_no_logprobs_present():
+    ballot = vote([stream("alpha beta"), stream("alpha beta")], ["a", "b"], uncertainty_threshold=0.35)
+
+    assert all(slot.mean_margin is None and slot.mean_entropy is None for slot in ballot.slots)
+    assert all(slot.uncertainty == pytest.approx(0.0) for slot in ballot.slots)
+    assert all(slot.flagged is False for slot in ballot.slots)
+
+
+def test_token_uncertainty_is_monotonic_with_margin_and_entropy():
+    easy = token_uncertainty(TokenConfidence(-0.01, margin=6.0, entropy=0.02))
+    medium = token_uncertainty(TokenConfidence(-0.20, margin=1.5, entropy=0.40))
+    hard = token_uncertainty(TokenConfidence(-0.70, margin=0.1, entropy=1.20))
+
+    assert 0.0 <= easy < medium < hard <= 1.0
 

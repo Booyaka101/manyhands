@@ -197,6 +197,7 @@
     const meta = document.createElement('span');
     meta.className = 'meta';
     meta.textContent = 'agreement ' + slot.agreement.toFixed(2) +
+      (slot.uncertainty !== undefined ? ' · uncertainty ' + slot.uncertainty.toFixed(2) : '') +
       (slot.contested ? ' · contested' : '') + (slot.confirmed ? ' · confirmed' : '');
     title.appendChild(meta);
     rows.textContent = '';

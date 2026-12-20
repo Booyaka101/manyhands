@@ -14,17 +14,26 @@ from manyhands.backends import (
     GIVE_UP_AFTER,
     CachedBackend,
     OCRRunner,
+    TokenConfidence,
     Transcript,
     _Deadline,
+    _LogitUncertaintyCollector,
     _short_error,
+    align_confidences_to_words,
     build_transcript,
     cache_dir,
+    extract_hf_scores,
+    extract_logprobs,
     licence_notice,
+    model_family,
+    model_tier,
     repair_preset_super,
     repetition_ratio,
     resolve_backends,
     resolve_model,
     to_lines,
+    token_confidence_from_logits,
+    token_confidence_from_logprobs,
 )
 from manyhands.text import tokenize
 
@@ -486,4 +495,158 @@ def test_the_same_cached_backend_named_twice_resolves_once(tmp_path):
 
     assert [backend.model_id for backend in resolved] == ["stub-a"]
     assert len(problems) == 1
+
+
+def test_token_confidence_from_logits_separates_confident_from_ambiguous():
+    confident = token_confidence_from_logits([12.0, 0.0, 0.0, 0.0])
+    ambiguous = token_confidence_from_logits([1.0, 0.9, 0.8, 0.7])
+
+    assert confident.margin > 10.0
+    assert confident.entropy < 0.01
+    assert ambiguous.margin == pytest.approx(0.1, abs=1e-5)
+    assert ambiguous.entropy > 1.3
+
+
+def test_token_confidence_from_logits_respects_chosen_index_and_masks():
+    conf = token_confidence_from_logits([5.0, 2.0, float("-inf")], chosen_index=0, text="Fen")
+
+    assert conf.text == "Fen"
+    assert conf.margin == pytest.approx(3.0, abs=1e-5)
+    assert conf.entropy > 0.0
+
+
+def test_token_confidence_from_logprobs_supports_openai_and_dict_formats():
+    openai_entry = {
+        "token": "Fen",
+        "logprob": -0.35,
+        "top_logprobs": [
+            {"token": "Fen", "logprob": -0.35},
+            {"token": "Ren", "logprob": -0.55},
+        ],
+    }
+    dict_entry = {
+        "token": "wick",
+        "logprob": -0.01,
+        "top_logprobs": {"wick": -0.01, "wich": -5.0},
+    }
+    minimal_entry = {"token": "day", "logprob": -0.693147}
+
+    c1 = token_confidence_from_logprobs(openai_entry)
+    c2 = token_confidence_from_logprobs(dict_entry)
+    c3 = token_confidence_from_logprobs(minimal_entry)
+
+    assert c1 is not None and c1.margin == pytest.approx(0.20, abs=1e-5) and c1.entropy > 0.5
+    assert c2 is not None and c2.margin == pytest.approx(4.99, abs=1e-5) and c2.entropy < 0.1
+    assert c3 is not None and c3.margin == pytest.approx(0.0, abs=1e-3) and c3.entropy > 0.6
+
+
+def test_extract_hf_scores_and_extract_logprobs_handle_hf_dict_and_missing():
+    class FakeHFOutput:
+        scores = ([8.0, 0.0, 0.0], [1.0, 0.95, 0.0])
+        sequences = [[99, 0, 0]]
+
+    class FakePageWithMetadata:
+        text = "John Fenwick"
+        ocr_metadata = {
+            "logprobs": [
+                {"token": "John", "logprob": -0.01, "top_logprobs": [{"logprob": -0.01}, {"logprob": -6.0}]},
+                {"token": "Fenwick", "logprob": -0.5, "top_logprobs": [{"logprob": -0.5}, {"logprob": -0.6}]},
+            ]
+        }
+
+    class PlainPage:
+        text = "John Fenwick"
+
+    hf_confs = extract_logprobs(FakeHFOutput())
+    meta_confs = extract_logprobs(FakePageWithMetadata())
+    direct_hf = extract_hf_scores([[4.0, 1.0]], token_ids=[0])
+
+    assert len(hf_confs) == 2
+    assert hf_confs[0].margin > 7.0
+    assert hf_confs[1].margin == pytest.approx(0.05, abs=1e-5)
+    assert len(meta_confs) == 2
+    assert meta_confs[1].margin == pytest.approx(0.1, abs=1e-5)
+    assert direct_hf[0].margin == pytest.approx(3.0, abs=1e-5)
+    assert extract_logprobs(PlainPage()) == []
+    assert extract_logprobs(None) == []
+
+
+def test_align_confidences_to_words_uses_weakest_link_across_subwords():
+    tokens = tokenize(["John Fenwick"])
+    subwords = [
+        TokenConfidence(top1_logprob=-0.01, margin=7.0, entropy=0.02, text="John"),
+        TokenConfidence(top1_logprob=-0.60, margin=0.15, entropy=1.10, text="\u0120Fen"),
+        TokenConfidence(top1_logprob=-0.01, margin=8.0, entropy=0.01, text="wick"),
+    ]
+    aligned = align_confidences_to_words(tokens, subwords)
+
+    assert len(aligned) == 2
+    assert aligned[0] is not None and aligned[0].margin == pytest.approx(7.0)
+    # Weakest-link preserves the ambiguous "Fen" subword rather than diluting with "wick".
+    assert aligned[1] is not None and aligned[1].margin == pytest.approx(0.15)
+    assert aligned[1].entropy == pytest.approx(1.10)
+
+
+def test_transcript_with_confidences_round_trips_through_cache():
+    confs = [
+        TokenConfidence(top1_logprob=-0.02, margin=5.0, entropy=0.04, text="John"),
+        TokenConfidence(top1_logprob=-0.55, margin=0.20, entropy=0.95, text="Fenwick"),
+    ]
+    original = build_transcript("model-a", "John Fenwick", token_confidences=confs)
+    raw_json = json.dumps(original.to_dict())
+    restored = Transcript.from_dict(json.loads(raw_json))
+
+    assert "token_confidences" in json.loads(raw_json)
+    assert restored.tokens[0].confidence is not None
+    assert restored.tokens[1].confidence is not None
+    assert restored.tokens[1].confidence.margin == pytest.approx(0.20)
+    assert restored.tokens[1].confidence.entropy == pytest.approx(0.95)
+
+    plain = build_transcript("model-a", "John Fenwick")
+    assert "token_confidences" not in plain.to_dict()
+
+
+def test_ocr_runner_captures_logits_when_enabled_and_falls_back_gracefully():
+    pytest.importorskip("transformers")
+    runner = OCRRunner("fake/model", timeout=None, collect_logprobs=True)
+    kwargs = runner._generation_kwargs()
+
+    assert "logits_processor" in kwargs
+    assert isinstance(runner._logits_collector, _LogitUncertaintyCollector)
+
+    # Simulate logits recorded during generation.
+    def record_steps():
+        runner._logits_collector(None, [[10.0, 0.0, 0.0]])
+        runner._logits_collector(None, [[1.0, 0.9, 0.8]])
+
+    client = FakeClient()
+    client.on_ocr = record_steps
+    runner._client = client
+    transcript = runner.transcribe(PAGES / "journal-p001.jpg")
+
+    assert transcript.ok is True
+    assert len(transcript.token_confidences) == len(transcript.tokens)
+    assert transcript.tokens[-1].confidence is not None
+    assert transcript.tokens[-1].confidence.margin == pytest.approx(0.1, abs=1e-4)
+
+    # When a backend does not populate logits or logprobs, transcribe falls back cleanly.
+    plain_runner = loaded_runner(0.0)
+    plain = plain_runner.transcribe(PAGES / "journal-p001.jpg")
+    assert plain.ok is True
+    assert plain.token_confidences == []
+    assert all(token.confidence is None for token in plain.tokens)
+
+
+def test_model_family_and_tier_classification():
+    assert model_family("olmocr") == model_family("nanonets") == model_family("churro")
+    assert model_family("olmocr") != model_family("paddle")
+    assert model_family("dots") != model_family("mineru")
+    assert model_family("custom-a") != model_family("custom-b")
+
+    assert model_tier("mineru") == "fast"
+    assert model_tier("nanonets") == "fast"
+    assert model_tier("olmocr") == "heavy"
+    assert model_tier("paddle") == "heavy"
+    assert model_tier("dots") == "heavy"
+    assert model_tier("custom-a") == "unknown"
 

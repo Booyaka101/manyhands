@@ -114,6 +114,10 @@ Useful options:
 | `--no-cache` | re-transcribe pages that are already in the cache |
 | `--no-glossary` | ignore confirmed readings for this run |
 | `--json FILE` | write a folder-level summary: slots, flags and the report path per page |
+| `--mode MODE` | `page` (default full-page ensemble) or `crop-cascade` (ink-segmented line crops with fast-to-heavy escalation) |
+| `--uncertainty-threshold F` | combined uncertainty cutoff in `[0, 1]` replacing strict `agreement < 1.0` flagging (and controlling escalation in `crop-cascade` mode) |
+| `--fast-tiers N` | number of fast-tier backends to run first in `crop-cascade` mode |
+| `--logprobs / --no-logprobs` | capture per-token logprob margins and Shannon entropy during Hugging Face generation |
 
 Every transcript is cached under `<folder>/.manyhands/transcripts/<model>/` as it lands,
 and a page already in the cache is not read again. A run killed on page 80 of 200 picks up
@@ -148,8 +152,8 @@ Expects each page image next to an ALTO or PAGE-XML file with the same stem, whi
 that matters for this tool: if a human reads only the highlighted words, how many of the
 real errors do they see, and how much do they have to read to see them.
 
-It takes the same `--models`, `--backends`, `--page-timeout` and `--no-cache` options as
-`run`, plus:
+It takes the same `--models`, `--backends`, `--page-timeout`, `--no-cache`, `--mode`,
+`--uncertainty-threshold`, `--fast-tiers` and `--logprobs` options as `run`, plus:
 
 | option | what it does |
 | --- | --- |
@@ -306,10 +310,23 @@ way recursively, because a key that was ambiguous over a whole page is usually u
 a twenty-token gap. When a gap has no anchors left it falls back to pairwise alignment
 against the longest stream, which is where null tokens appear.
 
-**Vote.** `vote.py` groups each column's readings by normalised key, takes the majority, and
-records the agreement ratio. A tie goes to a reading the glossary already confirms, and
-otherwise to the best-ranked backend holding it. The winner is marked `contested` in
-`agreement.json`.
+**Vote and calibrate.** `vote.py` groups each column's readings by normalised key, takes the
+majority, and records the agreement ratio. A tie goes to a reading the glossary already confirms,
+and otherwise to the best-ranked backend holding it. The winner is marked `contested` in
+`agreement.json`. When a backend exposes token logprobs or Hugging Face generation scores
+(`--logprobs` or `--mode crop-cascade`), `backends.py` extracts weakest-link per-word top-2
+logprob margins and Shannon entropy, and `vote.py` combines them with cross-family weighted
+agreement (splitting weight among models that share a base architecture such as Qwen2.5-VL).
+This flags unanimous-but-uncertain tokens where correlated greedy VLMs agree on the same wrong
+word, while gracefully falling back to agreement alone when a backend does not expose logprobs.
+
+**Line-crop cascade (`--mode crop-cascade`).** Instead of handing a full high-resolution scan
+to every model, `layout.py` segments horizontal ink line bands first with neighbour-clamped
+padding and size bounds (`1600x256` max), keeping memory-hungry models such as `dots.ocr-1.5`
+on compact line crops rather than full pages. Fast-tier backends run over every line crop first
+(one model at a time, freeing VRAM between models); only lines where fast voters disagree or
+exceed the uncertainty threshold are escalated to heavy-tier backends, skipping heavy models on
+easy lines.
 
 **Locate.** The models return text, not coordinates. `layout.py` finds the line bands itself:
 Otsu threshold, a horizontal ink projection, a dense core per line grown out over its
