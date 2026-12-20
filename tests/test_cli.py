@@ -10,10 +10,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from PIL import Image, ImageDraw
 from typer.testing import CliRunner
 
 from conftest import FENWICK_LINE, PAGES, transcripts
 from manyhands import __version__, cli
+from manyhands.backends import TokenConfidence, build_transcript
 from manyhands.cli import app
 from manyhands.pipeline import cache_transcript, vote_page, write_index, write_page
 
@@ -449,4 +451,94 @@ def test_eval_warns_when_the_ground_truth_names_another_page(tmp_path):
 
     assert result.exit_code == 0
     assert "warning: elsewhere.jpg is paired with ground truth that names" in output(result)
+
+
+def test_run_rejects_unknown_mode(page_folder):
+    result = invoke("run", page_folder, "--backends", STUBS, "--mode", "bogus")
+
+    assert result.exit_code == 2
+    assert "unknown mode 'bogus'" in output(result)
+
+
+def test_run_and_eval_crop_cascade_cli_from_cached_line_transcripts(tmp_path):
+    folder = tmp_path / "cascade"
+    folder.mkdir()
+    img = Image.new("RGB", (800, 400), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([80, 60, 720, 100], fill="black")
+    draw.rectangle([80, 220, 720, 260], fill="black")
+    img.save(folder / "p001.png", format="PNG")
+
+    confident = [TokenConfidence(-0.01, margin=6.0, entropy=0.02)] * 2
+    workspace = folder / ".manyhands"
+    # Line 0: unanimous & confident (heavy stub-c skipped).
+    # Line 1: stub-a vs stub-b disagree (heavy stub-c escalated).
+    cache_transcript(
+        build_transcript("stub-a", "Line one", token_confidences=confident), "p001__line-0000", workspace
+    )
+    cache_transcript(
+        build_transcript("stub-b", "Line one", token_confidences=confident), "p001__line-0000", workspace
+    )
+    cache_transcript(
+        build_transcript("stub-a", "John Fenwick", token_confidences=confident), "p001__line-0001", workspace
+    )
+    cache_transcript(
+        build_transcript("stub-b", "John Renwick", token_confidences=confident), "p001__line-0001", workspace
+    )
+    cache_transcript(
+        build_transcript("stub-c", "John Fenwick", token_confidences=confident), "p001__line-0001", workspace
+    )
+
+    run_result = invoke("run", folder, "--backends", STUBS, "--mode", "crop-cascade")
+    assert run_result.exit_code == 0, output(run_result)
+    assert "cascade 1/2 lines escalated" in output(run_result)
+    payload = json.loads(
+        (folder / "manyhands-out" / "p001" / "agreement.json").read_text(encoding="utf-8")
+    )
+    assert payload["mode"] == "crop-cascade"
+    assert payload["cascade"]["lines_escalated"] == 1
+    assert payload["cascade"]["lines_skipped"] == 1
+
+    # Also verify eval --mode crop-cascade scores the exact same dataset.
+    (folder / "p001.xml").write_text(
+        '<alto xmlns="http://www.loc.gov/standards/alto/ns-v4#">'
+        "<Layout><Page><PrintSpace>"
+        '<TextLine><String CONTENT="Line one"/></TextLine>'
+        '<TextLine><String CONTENT="John Fenwick"/></TextLine>'
+        "</PrintSpace></Page></Layout></alto>",
+        encoding="utf-8",
+    )
+    eval_result = invoke("eval", folder, "--backends", STUBS, "--mode", "crop-cascade")
+    assert eval_result.exit_code == 0, output(eval_result)
+    assert "error-capture rate" in output(eval_result)
+
+
+def test_confirm_accepts_unanimous_slot_flagged_by_uncertainty(tmp_path):
+    folder = tmp_path / "uncertain"
+    folder.mkdir()
+    (folder / "p001.jpg").write_bytes((PAGES / "journal-p001.jpg").read_bytes())
+    confident = TokenConfidence(-0.01, margin=6.0, entropy=0.02)
+    low_margin = [
+        confident,
+        confident,
+        confident,
+        confident,
+        TokenConfidence(-0.70, margin=0.10, entropy=1.20),
+    ]
+    workspace = folder / ".manyhands"
+    for name in ("stub-a", "stub-b"):
+        cache_transcript(
+            build_transcript(name, "Buried this day John Renwick", token_confidences=low_margin),
+            "p001",
+            workspace,
+        )
+
+    run_result = invoke("run", folder, "--backends", "stub-a,stub-b")
+    assert run_result.exit_code == 0, output(run_result)
+
+    confirm_result = invoke(
+        "confirm", folder / "manyhands-out" / "p001", "--slot", "4", "--reading", "Fenwick"
+    )
+    assert confirm_result.exit_code == 0, output(confirm_result)
+    assert "confirmed slot 4 as 'Fenwick'" in output(confirm_result)
 

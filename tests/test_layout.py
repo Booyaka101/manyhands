@@ -5,7 +5,7 @@ from __future__ import annotations
 from PIL import Image, ImageDraw
 
 from conftest import PAGES
-from manyhands.layout import Band, detect_bands, place_slots
+from manyhands.layout import Band, detect_bands, place_line_slots, place_slots, segment_line_crops
 
 
 def ruled_page(lines: int = 4, *, width: int = 800, height: int = 600) -> Image.Image:
@@ -150,3 +150,66 @@ def test_an_empty_word_still_gets_a_box_to_click():
 
     assert len(boxes) == 2
     assert boxes[0][2] >= 1
+
+
+def test_segment_line_crops_returns_empty_on_blank_page():
+    assert segment_line_crops(Image.new("L", (400, 300), 255)) == []
+
+
+def test_segment_line_crops_extracts_padded_reading_order_crops():
+    page = ruled_page(4, width=800, height=600)
+    crops = segment_line_crops(page, pad_x=16, pad_y=10)
+
+    assert len(crops) == 4
+    assert [crop.index for crop in crops] == [0, 1, 2, 3]
+    assert [crop.band.y for crop in crops] == sorted(crop.band.y for crop in crops)
+    for crop in crops:
+        left, top, right, bottom = crop.crop_box
+        assert 0 <= left < crop.band.x
+        assert crop.band.x + crop.band.width < right <= page.width
+        assert 0 <= top <= crop.band.y
+        assert crop.band.y + crop.band.height <= bottom <= page.height
+        assert crop.image.mode == "RGB"
+        assert crop.image.size == (right - left, bottom - top)
+
+
+def test_segment_line_crops_clamps_padding_between_adjacent_lines():
+    page = Image.new("L", (800, 200), 255)
+    draw = ImageDraw.Draw(page)
+    draw.rectangle([100, 40, 700, 60], fill=0)
+    draw.rectangle([100, 70, 700, 90], fill=0)
+
+    crops = segment_line_crops(page, pad_x=10, pad_y=30)
+
+    assert len(crops) == 2
+    assert crops[0].crop_box[3] <= crops[1].crop_box[1]
+
+
+def test_segment_line_crops_caps_large_scan_dimensions():
+    page = ruled_page(3, width=4000, height=3000)
+    crops = segment_line_crops(page, max_width=1200, max_height=200)
+
+    assert len(crops) == 3
+    for crop in crops:
+        assert crop.image.width <= 1200
+        assert crop.image.height <= 200
+        assert crop.image.width * crop.image.height < page.width * page.height / 20
+
+
+def test_segment_line_crops_on_real_page_are_compact_and_ordered():
+    with Image.open(PAGES / "journal-p002.jpg") as page:
+        crops = segment_line_crops(page)
+        full_area = page.width * page.height
+
+    assert 10 <= len(crops) <= 60
+    assert [crop.band.y for crop in crops] == sorted(crop.band.y for crop in crops)
+    assert all(crop.image.width * crop.image.height < full_area / 8 for crop in crops)
+
+
+def test_place_line_slots_maps_each_line_directly_to_its_band():
+    bands = [Band(10, 20, 200, 30), Band(15, 80, 220, 32)]
+    boxes = place_line_slots([["one", "two"], ["three"]], bands)
+
+    assert len(boxes) == 2
+    assert all(y == 20 and h == 30 for _, y, _, h in boxes[0])
+    assert boxes[1] == [(15, 80, 220, 32)]

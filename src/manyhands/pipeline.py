@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import statistics
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,12 +17,19 @@ from manyhands.backends import (
     BackendLike,
     Transcript,
     cache_dir,
+    model_tier,
     read_cached,
     repetition_ratio,
 )
-from manyhands.layout import detect_bands, place_slots
-from manyhands.text import plural
-from manyhands.vote import Ballot, Slot, group_by_line, render_consensus, tally
+from manyhands.layout import LineCrop, detect_bands, place_line_slots, place_slots, segment_line_crops
+from manyhands.text import Token, plural
+from manyhands.vote import (
+    Ballot,
+    Slot,
+    group_by_line,
+    render_consensus,
+    tally,
+)
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 PDF_SUFFIXES = {".pdf"}
@@ -45,6 +52,41 @@ BLANK_TOKENS = 2
 #: compare against and dropping one would leave no vote at all.
 MIN_VOTERS = 3
 
+#: Supported transcription execution modes.
+PIPELINE_MODES: tuple[str, ...] = ("page", "crop-cascade")
+
+#: Default uncertainty cutoff in ``crop-cascade`` mode above which a line crop is
+#: escalated from the fast tier to the heavy tier.
+CASCADE_ESCALATION_THRESHOLD = 0.25
+
+
+@dataclass(slots=True)
+class CascadeStats:
+    """Telemetry recorded for one page processed in ``crop-cascade`` mode."""
+
+    mode: str = "crop-cascade"
+    lines_total: int = 0
+    lines_escalated: int = 0
+    lines_skipped: int = 0
+    fast_backends: list[str] = field(default_factory=list)
+    heavy_backends: list[str] = field(default_factory=list)
+    escalated_line_indices: list[int] = field(default_factory=list)
+    heavy_calls_made: int = 0
+    heavy_calls_saved: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable summary for ``agreement.json``."""
+        return {
+            "lines_total": self.lines_total,
+            "lines_escalated": self.lines_escalated,
+            "lines_skipped": self.lines_skipped,
+            "fast_backends": list(self.fast_backends),
+            "heavy_backends": list(self.heavy_backends),
+            "escalated_line_indices": list(self.escalated_line_indices),
+            "heavy_calls_made": self.heavy_calls_made,
+            "heavy_calls_saved": self.heavy_calls_saved,
+        }
+
 
 @dataclass(slots=True)
 class PageResult:
@@ -58,6 +100,7 @@ class PageResult:
     :param dropped: Backend name to the reason it was kept out of the vote.
     :param blank: True when every backend read the page as empty.
     :param out_dir: Folder the artifacts were written to.
+    :param cascade: Cascade telemetry when run in ``crop-cascade`` mode, else ``None``.
     """
 
     name: str
@@ -68,6 +111,7 @@ class PageResult:
     dropped: dict[str, str] = field(default_factory=dict)
     blank: bool = False
     out_dir: Path | None = None
+    cascade: CascadeStats | None = None
 
     @property
     def flagged(self) -> int:
@@ -193,6 +237,9 @@ def vote_page(
     *,
     glossary: dict[str, str] | None = None,
     image: Image.Image | None = None,
+    uncertainty_threshold: float | None = None,
+    families: Mapping[str, str] | None = None,
+    calibrate: bool = False,
 ) -> PageResult:
     """Align, vote and locate one page from transcripts that are already in hand.
 
@@ -202,7 +249,14 @@ def vote_page(
     usable, dropped = _select_voters(list(transcripts))
 
     columns = align([transcript.tokens for transcript in usable])
-    ballot = tally(columns, [transcript.backend for transcript in usable], glossary=glossary)
+    ballot = tally(
+        columns,
+        [transcript.backend for transcript in usable],
+        glossary=glossary,
+        families=families,
+        uncertainty_threshold=uncertainty_threshold,
+        calibrate=calibrate,
+    )
     blank = bool(usable) and all(len(transcript.tokens) <= BLANK_TOKENS for transcript in usable)
     if blank:
         ballot = Ballot(slots=[], backends=ballot.backends, blank=True)
@@ -219,6 +273,366 @@ def vote_page(
         dropped=dropped,
         blank=blank,
     )
+
+
+def split_cascade_tiers(
+    backends: Sequence[BackendLike],
+    *,
+    fast_count: int | None = None,
+) -> tuple[list[BackendLike], list[BackendLike]]:
+    """Split backends into a fast tier and a heavy escalation tier for ``crop-cascade`` mode.
+
+    When ``fast_count`` is omitted and the ensemble mixes known fast and heavy models,
+    known heavy models (such as ``olmOCR-2-7B``, ``PaddleOCR-VL-1.5`` and ``dots.ocr-1.5``)
+    are placed in the heavy tier while lighter models run first. Otherwise the ensemble is
+    partitioned in order so at least half of a 3+ model ensemble forms the fast tier.
+    """
+    ordered = list(backends)
+    if len(ordered) <= 1:
+        return ordered, []
+    if fast_count is not None:
+        cutoff = max(1, min(fast_count, len(ordered) - 1))
+        return ordered[:cutoff], ordered[cutoff:]
+
+    known_fast = [b for b in ordered if model_tier(b.model_id) == "fast"]
+    known_heavy = [b for b in ordered if model_tier(b.model_id) == "heavy"]
+    if known_fast and known_heavy:
+        fast = [b for b in ordered if model_tier(b.model_id) != "heavy"]
+        heavy = known_heavy
+        return fast, heavy
+
+    cutoff = 1 if len(ordered) == 2 else max(2, len(ordered) // 2)
+    cutoff = min(cutoff, len(ordered) - 1)
+    return ordered[:cutoff], ordered[cutoff:]
+
+
+def _reline_tokens(tokens: Sequence[Token], line_index: int) -> list[Token]:
+    """Pin every token from a single line crop onto ``line_index``."""
+    return [
+        Token(
+            text=token.text,
+            line=line_index,
+            start=token.start,
+            end=token.end,
+            confidence=token.confidence,
+        )
+        for token in tokens
+    ]
+
+
+def line_needs_escalation(
+    transcripts: Sequence[Transcript],
+    *,
+    threshold: float = CASCADE_ESCALATION_THRESHOLD,
+    families: Mapping[str, str] | None = None,
+) -> bool:
+    """Return True when a line crop's fast-tier readings are uncertain and need heavy models."""
+    if not transcripts:
+        return True
+    if any(not transcript.ok for transcript in transcripts):
+        return True
+    non_empty = [transcript for transcript in transcripts if transcript.tokens]
+    if not non_empty:
+        return False
+    if len(non_empty) < len(transcripts):
+        return True
+
+    usable, dropped = _select_voters(list(transcripts))
+    if not usable or dropped:
+        return True
+
+    has_logprobs = any(
+        token.confidence is not None for transcript in usable for token in transcript.tokens
+    )
+    if len(usable) == 1 and not has_logprobs:
+        return True
+
+    columns = align([_reline_tokens(transcript.tokens, 0) for transcript in usable])
+    ballot = tally(
+        columns,
+        [transcript.backend for transcript in usable],
+        families=families,
+        uncertainty_threshold=threshold,
+        calibrate=True,
+    )
+    for slot in ballot.slots:
+        if slot.agreement < 1.0:
+            return True
+        if slot.uncertainty is not None and slot.uncertainty >= threshold:
+            return True
+    return False
+
+
+def _materialize_page_crops(
+    image_path: Path, workspace: Path
+) -> list[tuple[LineCrop, Path]]:
+    """Segment one page into compact line crops and write them to the workspace cache."""
+    try:
+        with Image.open(image_path) as page:
+            crops = segment_line_crops(page)
+    except (OSError, UnidentifiedImageError, ValueError):
+        return []
+    if not crops:
+        return []
+    crop_dir = workspace / "crops" / image_path.stem
+    crop_dir.mkdir(parents=True, exist_ok=True)
+    materialized: list[tuple[LineCrop, Path]] = []
+    for crop in crops:
+        crop_path = crop_dir / f"{image_path.stem}__line-{crop.index:04d}.png"
+        crop.image.save(crop_path, format="PNG")
+        materialized.append((crop, crop_path))
+    return materialized
+
+
+def run_crop_cascade_pages(
+    pages: Sequence[tuple[str, Path]],
+    backends: Sequence[BackendLike],
+    workspace: Path,
+    *,
+    glossary: dict[str, str] | None = None,
+    reuse: bool = True,
+    uncertainty_threshold: float | None = None,
+    escalation_threshold: float | None = None,
+    fast_count: int | None = None,
+    families: Mapping[str, str] | None = None,
+    on_transcript: Callable[[str, Transcript], None] | None = None,
+) -> list[PageResult]:
+    """Transcribe and vote pages via ink-segmented line crops and speculative escalation.
+
+    Each page is segmented into horizontal ink line bands before VLM inference. Fast-tier
+    backends run backend-major over all line crops (releasing VRAM between models). Only
+    lines whose fast-tier voters disagree or exceed ``escalation_threshold`` are escalated
+    to heavy-tier backends, which also run backend-major on compact line crops only.
+    """
+    esc_threshold = (
+        escalation_threshold
+        if escalation_threshold is not None
+        else (uncertainty_threshold if uncertainty_threshold is not None else CASCADE_ESCALATION_THRESHOLD)
+    )
+    fast_backends, heavy_backends = split_cascade_tiers(backends, fast_count=fast_count)
+    fast_ids = [b.model_id for b in fast_backends]
+    heavy_ids = [b.model_id for b in heavy_backends]
+    ordered_ids = [b.model_id for b in backends]
+
+    page_crops: list[list[tuple[LineCrop, Path]]] = [
+        _materialize_page_crops(image_path, workspace) for _, image_path in pages
+    ]
+
+    # (page_index, line_index) -> {backend_id: Transcript}
+    line_transcripts: dict[tuple[int, int], dict[str, Transcript]] = {
+        (page_idx, crop.index): {}
+        for page_idx, crops in enumerate(page_crops)
+        for crop, _ in crops
+    }
+
+    # Stage 1: Fast tier over every segmented line crop, one model at a time.
+    for backend in fast_backends:
+        directory = cache_dir(workspace, backend.model_id)
+        try:
+            for page_idx, (_, image_path) in enumerate(pages):
+                for crop, crop_path in page_crops[page_idx]:
+                    line_stem = f"{image_path.stem}__line-{crop.index:04d}"
+                    transcript = read_cached(directory, line_stem) if reuse else None
+                    if transcript is None:
+                        transcript = backend.transcribe(crop_path)
+                        if transcript.ok:
+                            cache_transcript(transcript, line_stem, workspace)
+                    else:
+                        transcript.backend = backend.model_id
+                    line_transcripts[(page_idx, crop.index)][backend.model_id] = transcript
+        finally:
+            backend.release()
+
+    # Decide which line crops need escalation to the heavy tier.
+    escalated_by_page: list[list[int]] = [[] for _ in pages]
+    escalated_targets: list[tuple[int, LineCrop, Path]] = []
+    for page_idx, crops in enumerate(page_crops):
+        for crop, crop_path in crops:
+            fast_results = [
+                line_transcripts[(page_idx, crop.index)][backend_id]
+                for backend_id in fast_ids
+                if backend_id in line_transcripts[(page_idx, crop.index)]
+            ]
+            if heavy_backends and line_needs_escalation(
+                fast_results, threshold=esc_threshold, families=families
+            ):
+                escalated_by_page[page_idx].append(crop.index)
+                escalated_targets.append((page_idx, crop, crop_path))
+
+    # Stage 2: Heavy tier over ONLY escalated line crops, one model at a time.
+    if escalated_targets:
+        for backend in heavy_backends:
+            directory = cache_dir(workspace, backend.model_id)
+            try:
+                for page_idx, crop, crop_path in escalated_targets:
+                    _, image_path = pages[page_idx]
+                    line_stem = f"{image_path.stem}__line-{crop.index:04d}"
+                    transcript = read_cached(directory, line_stem) if reuse else None
+                    if transcript is None:
+                        transcript = backend.transcribe(crop_path)
+                        if transcript.ok:
+                            cache_transcript(transcript, line_stem, workspace)
+                    else:
+                        transcript.backend = backend.model_id
+                    line_transcripts[(page_idx, crop.index)][backend.model_id] = transcript
+            finally:
+                backend.release()
+
+    # Assemble per-page ballots, exact line-band bounding boxes, and summaries.
+    results: list[PageResult] = []
+    for page_idx, (name, image_path) in enumerate(pages):
+        crops = page_crops[page_idx]
+        escalated_indices = escalated_by_page[page_idx]
+        lines_total = len(crops)
+        lines_escalated = len(escalated_indices)
+        lines_skipped = lines_total - lines_escalated
+        stats = CascadeStats(
+            lines_total=lines_total,
+            lines_escalated=lines_escalated,
+            lines_skipped=lines_skipped,
+            fast_backends=list(fast_ids),
+            heavy_backends=list(heavy_ids),
+            escalated_line_indices=list(escalated_indices),
+            heavy_calls_made=lines_escalated * len(heavy_ids),
+            heavy_calls_saved=lines_skipped * len(heavy_ids),
+        )
+
+        # Build per-backend page summaries for timings, notes, and callbacks.
+        page_transcripts: list[Transcript] = []
+        for backend_id in ordered_ids:
+            collected = [
+                line_transcripts[(page_idx, crop.index)][backend_id]
+                for crop, _ in crops
+                if backend_id in line_transcripts[(page_idx, crop.index)]
+            ]
+            ok_lines = [t for t in collected if t.ok]
+            failed_lines = [t for t in collected if not t.ok]
+            total_seconds = sum(t.seconds for t in collected)
+            merged_lines: list[str] = []
+            merged_tokens: list[Token] = []
+            for crop, _ in crops:
+                t = line_transcripts[(page_idx, crop.index)].get(backend_id)
+                if t is None or not t.ok:
+                    continue
+                line_text = " ".join(t.lines).strip()
+                if line_text:
+                    merged_lines.append(line_text)
+                    merged_tokens.extend(_reline_tokens(t.tokens, crop.index))
+
+            notes: list[str] = []
+            if backend_id in heavy_ids:
+                if lines_escalated == 0:
+                    notes.append(
+                        f"crop-cascade: skipped all {plural(lines_total, 'line')} "
+                        "(resolved by fast tier)"
+                    )
+                else:
+                    notes.append(
+                        f"crop-cascade: ran on {lines_escalated}/{lines_total} escalated "
+                        f"{'line' if lines_total == 1 else 'lines'} "
+                        f"(skipped {lines_skipped} easy)"
+                    )
+            if failed_lines and not ok_lines:
+                summary_transcript = Transcript.failed(
+                    backend_id,
+                    failed_lines[0].error or "backend failed",
+                    seconds=total_seconds,
+                )
+                summary_transcript.notes.extend(notes)
+            else:
+                if failed_lines:
+                    notes.append(
+                        f"failed on {plural(len(failed_lines), 'line')}: {failed_lines[0].error}"
+                    )
+                summary_transcript = Transcript(
+                    backend=backend_id,
+                    raw="\n".join(merged_lines),
+                    lines=merged_lines,
+                    tokens=merged_tokens,
+                    seconds=total_seconds,
+                    notes=notes,
+                )
+            page_transcripts.append(summary_transcript)
+            if on_transcript is not None:
+                on_transcript(name, summary_transcript)
+
+        if not crops:
+            results.append(
+                PageResult(
+                    name=name,
+                    stem=image_path.stem,
+                    image_path=image_path,
+                    ballot=Ballot(slots=[], backends=list(ordered_ids), blank=True),
+                    transcripts=page_transcripts,
+                    dropped={},
+                    blank=True,
+                    cascade=stats,
+                )
+            )
+            continue
+
+        all_slots: list[Slot] = []
+        participating: set[str] = set()
+        page_dropped: dict[str, str] = {}
+        for crop, _ in crops:
+            line_map = line_transcripts[(page_idx, crop.index)]
+            ordered_line = [
+                line_map[backend_id]
+                for backend_id in ordered_ids
+                if backend_id in line_map
+            ]
+            usable, line_dropped = _select_voters(ordered_line)
+            for backend_id, reason in line_dropped.items():
+                page_dropped.setdefault(backend_id, reason)
+            if not usable:
+                continue
+            participating.update(t.backend for t in usable)
+            streams = [_reline_tokens(t.tokens, crop.index) for t in usable]
+            columns = align(streams)
+            line_ballot = tally(
+                columns,
+                [t.backend for t in usable],
+                glossary=glossary,
+                families=families,
+                uncertainty_threshold=uncertainty_threshold,
+                calibrate=True,
+            )
+            if not line_ballot.slots:
+                continue
+            boxes = place_line_slots(
+                [[slot.consensus or " " for slot in line_ballot.slots]],
+                [crop.band],
+            )[0]
+            for slot, box in zip(line_ballot.slots, boxes, strict=True):
+                slot.index = len(all_slots)
+                slot.line = crop.index
+                slot.bbox = box
+                all_slots.append(slot)
+
+        active_backends = [b for b in ordered_ids if b in participating]
+        # Only report a backend as dropped at page level if it never voted on any line.
+        page_dropped = {b: r for b, r in page_dropped.items() if b not in participating}
+        blank = len(all_slots) <= BLANK_TOKENS and bool(active_backends or all(
+            not t.tokens for t in page_transcripts if t.ok
+        ))
+        if blank:
+            ballot = Ballot(slots=[], backends=active_backends, blank=True)
+        else:
+            ballot = Ballot(slots=all_slots, backends=active_backends, blank=not all_slots)
+
+        results.append(
+            PageResult(
+                name=name,
+                stem=image_path.stem,
+                image_path=image_path,
+                ballot=ballot,
+                transcripts=page_transcripts,
+                dropped=page_dropped,
+                blank=blank,
+                cascade=stats,
+            )
+        )
+    return results
 
 
 def _select_voters(transcripts: list[Transcript]) -> tuple[list[Transcript], dict[str, str]]:
@@ -294,32 +708,47 @@ def _locate_slots(slots: list[Slot], image_path: Path, *, image: Image.Image | N
 
 def agreement_payload(result: PageResult) -> dict[str, Any]:
     """Build the ``agreement.json`` document for one page."""
-    return {
+    slots_payload: list[dict[str, Any]] = []
+    for slot in result.ballot.slots:
+        entry: dict[str, Any] = {
+            "i": slot.index,
+            "consensus": slot.consensus,
+            "agreement": round(slot.agreement, 4),
+            "votes": slot.votes,
+            "bbox": list(slot.bbox) if slot.bbox else None,
+            "line": slot.line,
+            "contested": slot.contested,
+            "confirmed": slot.confirmed,
+            "readings": {
+                name: (token.text if token is not None else None)
+                for name, token in slot.readings.items()
+            },
+        }
+        if slot.uncertainty is not None:
+            entry["uncertainty"] = round(slot.uncertainty, 4)
+            entry["flagged"] = slot.flagged
+            if slot.mean_margin is not None:
+                entry["mean_margin"] = round(slot.mean_margin, 4)
+            if slot.mean_entropy is not None:
+                entry["mean_entropy"] = round(slot.mean_entropy, 4)
+            if slot.family_agreement is not None:
+                entry["family_agreement"] = round(slot.family_agreement, 4)
+        slots_payload.append(entry)
+
+    payload: dict[str, Any] = {
         "page": result.name,
         "blank": result.blank,
         "backends": result.ballot.backends,
         "dropped": result.dropped,
-        "slots": [
-            {
-                "i": slot.index,
-                "consensus": slot.consensus,
-                "agreement": round(slot.agreement, 4),
-                "votes": slot.votes,
-                "bbox": list(slot.bbox) if slot.bbox else None,
-                "line": slot.line,
-                "contested": slot.contested,
-                "confirmed": slot.confirmed,
-                "readings": {
-                    name: (token.text if token is not None else None)
-                    for name, token in slot.readings.items()
-                },
-            }
-            for slot in result.ballot.slots
-        ],
+        "slots": slots_payload,
         "timings": {
             transcript.backend: round(transcript.seconds, 3) for transcript in result.transcripts
         },
     }
+    if result.cascade is not None:
+        payload["mode"] = result.cascade.mode
+        payload["cascade"] = result.cascade.to_dict()
+    return payload
 
 
 def run_payload(results: Sequence[PageResult], out_root: Path) -> dict[str, Any]:
@@ -407,6 +836,10 @@ def run_folder(
     *,
     glossary: dict[str, str] | None = None,
     reuse: bool = True,
+    mode: str = "page",
+    uncertainty_threshold: float | None = None,
+    fast_count: int | None = None,
+    families: Mapping[str, str] | None = None,
     on_transcript: Callable[[str, Transcript], None] | None = None,
     on_page: Callable[[PageResult], None] | None = None,
 ) -> list[PageResult]:
@@ -418,22 +851,59 @@ def run_folder(
     :param workspace: The ``.manyhands`` workspace for cache, glossary and index.
     :param glossary: Variant key to accepted reading, consulted for contested slots.
     :param reuse: Set False to re-transcribe pages that are already in the cache.
+    :param mode: ``"page"`` (default full-page ensemble) or ``"crop-cascade"``
+        (ink-segmented line crops with speculative escalation).
+    :param uncertainty_threshold: Optional calibrated uncertainty cutoff in ``[0, 1]``.
+    :param fast_count: Optional fast-tier backend count in ``crop-cascade`` mode.
+    :param families: Optional backend-to-family mapping for cross-family weighting.
     :param on_transcript: Called with ``(page name, transcript)`` as each one lands.
     :param on_page: Called with each page result as soon as it is written.
     :returns: One result per page, in page order.
-    :raises PipelineError: If the folder holds nothing readable.
+    :raises PipelineError: If the folder holds nothing readable or ``mode`` is invalid.
     """
-    pages = discover_pages(folder, workspace)
-    per_page = transcribe_pages(pages, backends, workspace, reuse=reuse, on_transcript=on_transcript)
+    if mode not in PIPELINE_MODES:
+        supported = ", ".join(PIPELINE_MODES)
+        message = f"unknown mode {mode!r}; expected one of: {supported}"
+        raise PipelineError(message)
 
+    pages = discover_pages(folder, workspace)
     stems = [image_path.stem for _, image_path in pages]
-    results: list[PageResult] = []
-    for (name, image_path), transcripts in zip(pages, per_page, strict=True):
-        result = vote_page(name, image_path, transcripts, glossary=glossary)
-        write_page(result, out_root, stems)
-        results.append(result)
-        if on_page is not None:
-            on_page(result)
+
+    if mode == "crop-cascade":
+        results = run_crop_cascade_pages(
+            pages,
+            backends,
+            workspace,
+            glossary=glossary,
+            reuse=reuse,
+            uncertainty_threshold=uncertainty_threshold,
+            fast_count=fast_count,
+            families=families,
+            on_transcript=on_transcript,
+        )
+        for result in results:
+            write_page(result, out_root, stems)
+            if on_page is not None:
+                on_page(result)
+    else:
+        per_page = transcribe_pages(
+            pages, backends, workspace, reuse=reuse, on_transcript=on_transcript
+        )
+        results = []
+        for (name, image_path), transcripts in zip(pages, per_page, strict=True):
+            result = vote_page(
+                name,
+                image_path,
+                transcripts,
+                glossary=glossary,
+                uncertainty_threshold=uncertainty_threshold,
+                families=families,
+            )
+            write_page(result, out_root, stems)
+            results.append(result)
+            if on_page is not None:
+                on_page(result)
+
     write_index(workspace, results)
     write_folder_index(out_root, results)
     return results

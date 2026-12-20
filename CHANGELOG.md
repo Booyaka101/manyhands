@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.0
+
+Line-crop cascade mode and logprob-margin uncertainty calibration.
+
+- `--mode crop-cascade` on `manyhands run` and `manyhands eval` segments horizontal ink line
+  bands before VLM inference (`layout.segment_line_crops`), with neighbour-clamped padding and
+  bounded crop dimensions (`1600x256` max) so memory-hungry models such as `dots.ocr-1.5` run
+  on compact line crops instead of full high-resolution pages.
+- Speculative fast-to-heavy cascade (`pipeline.run_crop_cascade_pages`, `--fast-tiers`) runs
+  fast-tier models first (backend-major, freeing VRAM between models) and escalates only lines
+  whose voters disagree or exceed the uncertainty threshold, skipping heavy models on easy
+  lines and caching per-line transcripts under `.manyhands/transcripts/`.
+- Per-token logprob-margin and Shannon-entropy extraction (`backends.py`, `--logprobs`) captures
+  Hugging Face generation logits via a `LogitsProcessor` without changing `churro-ocr`'s tensor
+  return contract, supports `output_scores` and OpenAI/vLLM `logprobs` payloads, aggregates
+  subwords to words with weakest-link semantics, and falls back gracefully when a backend does
+  not expose logprobs.
+- Combined uncertainty calibration (`vote.py`, `--uncertainty-threshold`) pairs cross-family
+  weighting (splitting weight among sibling models sharing a base architecture such as
+  Qwen2.5-VL) with noisy-OR logprob uncertainty so unanimous-but-uncertain tokens are flagged
+  instead of relying solely on a strict `agreement < 1.0` cliff.
+- `manyhands confirm` now accepts slots flagged via uncertainty calibration as well as
+  disagreed slots. Default `page` mode output remains backwards compatible.
+
 ## 1.0.0
 
 First release.

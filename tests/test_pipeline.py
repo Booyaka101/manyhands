@@ -7,10 +7,15 @@ import shutil
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from conftest import PAGES, transcripts
-from manyhands.backends import Transcript, resolve_backends
+from manyhands.backends import (
+    TokenConfidence,
+    Transcript,
+    build_transcript,
+    resolve_backends,
+)
 from manyhands.pipeline import (
     BLANK_TOKENS,
     MIN_VOTERS,
@@ -18,9 +23,12 @@ from manyhands.pipeline import (
     agreement_payload,
     cache_transcript,
     discover_pages,
+    line_needs_escalation,
     rasterise_pdf,
+    run_crop_cascade_pages,
     run_folder,
     run_payload,
+    split_cascade_tiers,
     transcribe_pages,
     vote_page,
     write_page,
@@ -417,3 +425,281 @@ def test_a_cached_page_is_read_again_only_when_the_cache_is_refused(folder, reus
 
     assert backend.asked == (stems[1:] if reuse else stems)
     assert per_page[0][0].lines == (["cached"] if reuse else ["fresh"])
+
+
+def _synthetic_page(path: Path, lines: int = 4, *, width: int = 900, height: int = 800) -> Path:
+    """Write a synthetic white page with clearly separated horizontal black ink bars."""
+    image = Image.new("RGB", (width, height), "white")
+    draw = ImageDraw.Draw(image)
+    pitch = height // (lines + 1)
+    for index in range(lines):
+        top = pitch // 2 + index * pitch
+        draw.rectangle([width // 10, top, width - width // 10, top + pitch // 4], fill="black")
+    image.save(path, format="PNG")
+    return path
+
+
+def test_split_cascade_tiers_routes_known_heavy_models_to_escalation_tier():
+    class Stub:
+        def __init__(self, model_id: str) -> None:
+            self.model_id = model_id
+
+    default_like = [
+        Stub("allenai/olmOCR-2-7B-1025"),
+        Stub("PaddlePaddle/PaddleOCR-VL-1.5"),
+        Stub("kristaller486/dots.ocr-1.5"),
+        Stub("opendatalab/MinerU2.5-2509-1.2B"),
+        Stub("nanonets/Nanonets-OCR2-3B"),
+    ]
+    fast, heavy = split_cascade_tiers(default_like)
+
+    assert [b.model_id for b in fast] == [
+        "opendatalab/MinerU2.5-2509-1.2B",
+        "nanonets/Nanonets-OCR2-3B",
+    ]
+    assert [b.model_id for b in heavy] == [
+        "allenai/olmOCR-2-7B-1025",
+        "PaddlePaddle/PaddleOCR-VL-1.5",
+        "kristaller486/dots.ocr-1.5",
+    ]
+
+    # Explicit fast_count overrides tier heuristic.
+    fast_custom, heavy_custom = split_cascade_tiers([Stub("a"), Stub("b"), Stub("c")], fast_count=1)
+    assert [b.model_id for b in fast_custom] == ["a"]
+    assert [b.model_id for b in heavy_custom] == ["b", "c"]
+
+
+def test_line_needs_escalation_handles_easy_disagreed_uncertain_and_fallback_cases():
+    confident = [TokenConfidence(-0.01, margin=6.0, entropy=0.02)] * 2
+    uncertain = [
+        TokenConfidence(-0.01, margin=6.0, entropy=0.02),
+        TokenConfidence(-0.65, margin=0.12, entropy=1.10),
+    ]
+
+    # Easy agreed confident line -> skip heavy tier.
+    easy = [
+        build_transcript("fast-a", "John Fenwick", token_confidences=confident),
+        build_transcript("fast-b", "John Fenwick", token_confidences=confident),
+    ]
+    assert line_needs_escalation(easy) is False
+
+    # Disagreement between fast models -> escalate.
+    disagreed = [
+        build_transcript("fast-a", "John Fenwick", token_confidences=confident),
+        build_transcript("fast-b", "John Renwick", token_confidences=confident),
+    ]
+    assert line_needs_escalation(disagreed) is True
+
+    # Unanimous fast models with low logprob margin -> escalate (breaks correlated blindness).
+    correlated = [
+        build_transcript("fast-a", "John Renwick", token_confidences=uncertain),
+        build_transcript("fast-b", "John Renwick", token_confidences=uncertain),
+    ]
+    assert line_needs_escalation(correlated) is True
+
+    # Single fast model without logprobs cannot self-certify -> escalate.
+    assert line_needs_escalation([build_transcript("fast-a", "John Fenwick")]) is True
+
+    # Single fast model with confident logprobs -> skip heavy tier.
+    assert (
+        line_needs_escalation([build_transcript("fast-a", "John Fenwick", token_confidences=confident)])
+        is False
+    )
+
+    # Empty noise band agreed empty by fast tier -> skip heavy tier.
+    assert (
+        line_needs_escalation([build_transcript("fast-a", ""), build_transcript("fast-b", "")]) is False
+    )
+
+
+def test_crop_cascade_segments_lines_and_skips_heavy_tier_on_easy_lines(tmp_path):
+    folder = tmp_path / "book"
+    folder.mkdir()
+    page_path = _synthetic_page(folder / "p001.png", lines=4, width=1000, height=900)
+    workspace = folder / ".manyhands"
+    out_root = folder / "out"
+
+    confident = [TokenConfidence(-0.01, margin=6.0, entropy=0.02)] * 2
+    uncertain = [
+        TokenConfidence(-0.01, margin=6.0, entropy=0.02),
+        TokenConfidence(-0.65, margin=0.10, entropy=1.15),
+    ]
+    events: list[str] = []
+
+    class LineStub:
+        def __init__(self, model_id: str, responses: dict[int, tuple[str, list[TokenConfidence] | None]]):
+            self.model_id = model_id
+            self.responses = responses
+            self.seen_sizes: list[tuple[int, int]] = []
+            self.seen_lines: list[int] = []
+
+        def transcribe(self, image_path: Path) -> Transcript:
+            line_idx = int(image_path.stem.rsplit("line-", 1)[1])
+            with Image.open(image_path) as crop:
+                self.seen_sizes.append(crop.size)
+            self.seen_lines.append(line_idx)
+            events.append(f"{self.model_id}:line-{line_idx}")
+            text, confs = self.responses[line_idx]
+            return build_transcript(self.model_id, text, seconds=0.1, token_confidences=confs)
+
+        def release(self) -> None:
+            events.append(f"{self.model_id}:release")
+
+    fast_a = LineStub(
+        "opendatalab/MinerU2.5-2509-1.2B",
+        {
+            0: ("First line", confident),
+            1: ("John Fenwick", confident),
+            2: ("Third Renwick", uncertain),
+            3: ("Fourth line", confident),
+        },
+    )
+    fast_b = LineStub(
+        "nanonets/Nanonets-OCR2-3B",
+        {
+            0: ("First line", confident),
+            1: ("John Renwick", confident),  # disagrees with fast_a
+            2: ("Third Renwick", uncertain),  # agrees with fast_a, but low logprob margin!
+            3: ("Fourth line", confident),
+        },
+    )
+    heavy_dots = LineStub(
+        "kristaller486/dots.ocr-1.5",
+        {
+            0: ("SHOULD NOT RUN", confident),
+            1: ("John Fenwick", confident),
+            2: ("Third Fenwick", confident),
+            3: ("SHOULD NOT RUN", confident),
+        },
+    )
+
+    results = run_folder(
+        folder,
+        [heavy_dots, fast_a, fast_b],
+        out_root,
+        workspace,
+        mode="crop-cascade",
+    )
+
+    assert len(results) == 1
+    result = results[0]
+    assert result.cascade is not None
+    assert result.cascade.lines_total == 4
+    assert result.cascade.lines_escalated == 2
+    assert result.cascade.lines_skipped == 2
+    assert result.cascade.escalated_line_indices == [1, 2]
+    assert result.cascade.heavy_calls_made == 2
+    assert result.cascade.heavy_calls_saved == 2
+
+    # Heavy dots.ocr-1.5 ONLY ran on escalated lines 1 and 2, NEVER on easy lines 0 and 3.
+    assert fast_a.seen_lines == [0, 1, 2, 3]
+    assert fast_b.seen_lines == [0, 1, 2, 3]
+    assert heavy_dots.seen_lines == [1, 2]
+
+    # Every image passed to heavy_dots was a compact line crop, far smaller than the full page.
+    assert all(h < 200 and w <= 1000 for w, h in heavy_dots.seen_sizes)
+
+    # Backend-major order with release between every model so VRAM is never shared.
+    assert events.index("opendatalab/MinerU2.5-2509-1.2B:release") < events.index(
+        "nanonets/Nanonets-OCR2-3B:line-0"
+    )
+    assert events.index("nanonets/Nanonets-OCR2-3B:release") < events.index(
+        "kristaller486/dots.ocr-1.5:line-1"
+    )
+    assert events[-1] == "kristaller486/dots.ocr-1.5:release"
+
+    # Artifacts are written and agreement.json records cascade telemetry & uncertainty.
+    payload = json.loads((out_root / page_path.stem / "agreement.json").read_text(encoding="utf-8"))
+    assert payload["mode"] == "crop-cascade"
+    assert payload["cascade"]["lines_escalated"] == 2
+    assert payload["cascade"]["heavy_calls_saved"] == 2
+    assert all("uncertainty" in slot for slot in payload["slots"])
+    assert (out_root / page_path.stem / "report.html").is_file()
+
+    # Re-running with reuse=True reads every line transcript from cache with 0 model calls.
+    fast_a.seen_lines.clear()
+    fast_b.seen_lines.clear()
+    heavy_dots.seen_lines.clear()
+    again = run_crop_cascade_pages(
+        [(page_path.name, page_path)],
+        [heavy_dots, fast_a, fast_b],
+        workspace,
+        reuse=True,
+    )
+    assert fast_a.seen_lines == []
+    assert fast_b.seen_lines == []
+    assert heavy_dots.seen_lines == []
+    assert [s.consensus for s in again[0].ballot.slots] == [
+        s.consensus for s in result.ballot.slots
+    ]
+
+
+def test_crop_cascade_never_loads_heavy_tier_when_all_lines_are_easy(tmp_path):
+    page_path = _synthetic_page(tmp_path / "easy.png", lines=2)
+    workspace = tmp_path / ".manyhands"
+    confident = [TokenConfidence(-0.01, margin=7.0, entropy=0.01)] * 2
+
+    class CountingStub:
+        def __init__(self, model_id: str) -> None:
+            self.model_id = model_id
+            self.calls = 0
+            self.released = 0
+
+        def transcribe(self, image_path: Path) -> Transcript:
+            self.calls += 1
+            return build_transcript(self.model_id, "clean line", token_confidences=confident)
+
+        def release(self) -> None:
+            self.released += 1
+
+    fast_a = CountingStub("fast-a")
+    fast_b = CountingStub("fast-b")
+    heavy = CountingStub("heavy-c")
+
+    results = run_crop_cascade_pages(
+        [(page_path.name, page_path)],
+        [fast_a, fast_b, heavy],
+        workspace,
+    )
+
+    assert fast_a.calls == 2
+    assert fast_b.calls == 2
+    assert heavy.calls == 0
+    assert heavy.released == 0
+    assert results[0].cascade is not None
+    assert results[0].cascade.lines_escalated == 0
+    assert results[0].cascade.heavy_calls_saved == 2
+    assert results[0].flagged == 0
+
+
+def test_crop_cascade_handles_blank_page_without_calling_models(tmp_path):
+    blank_path = tmp_path / "blank.png"
+    Image.new("RGB", (600, 400), "white").save(blank_path)
+    calls: list[str] = []
+
+    class NoCall:
+        def __init__(self, model_id: str) -> None:
+            self.model_id = model_id
+
+        def transcribe(self, image_path: Path) -> Transcript:
+            calls.append(image_path.name)
+            return build_transcript(self.model_id, "nope")
+
+        def release(self) -> None:
+            pass
+
+    results = run_crop_cascade_pages(
+        [("blank.png", blank_path)],
+        [NoCall("fast-a"), NoCall("heavy-b")],
+        tmp_path / ".manyhands",
+    )
+
+    assert calls == []
+    assert results[0].blank is True
+    assert results[0].ballot.slots == []
+
+
+def test_run_folder_rejects_unknown_mode(folder):
+    backends, _ = resolve_backends(STUBS, folder / ".manyhands")
+    with pytest.raises(PipelineError, match="unknown mode"):
+        run_folder(folder, backends, folder / "out", folder / ".manyhands", mode="bogus")
