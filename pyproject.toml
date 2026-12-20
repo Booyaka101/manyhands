@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "manyhands"
-version = "1.0.0"
+version = "1.1.0"
 description = "Run several local OCR models over the same page and show a human exactly which words they disagree on."
 readme = "README.md"
 requires-python = ">=3.12"
