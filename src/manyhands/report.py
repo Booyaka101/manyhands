@@ -61,6 +61,8 @@ def render_page(result: PageResult, siblings: Sequence[str] = ()) -> str:
     lines = _group_lines(slots)
     crops = _band_crops(result)
     summary = _summary(result)
+    calibrated = any(slot.uncertainty is not None for slot in slots)
+    cascade = result.cascade.to_dict() if result.cascade is not None else None
     return _environment().get_template("report.html.j2").render(
         page=result.name,
         stem=result.stem,
@@ -71,6 +73,14 @@ def render_page(result: PageResult, siblings: Sequence[str] = ()) -> str:
         lines=lines,
         crops=crops,
         slot_data=_slot_data(slots, result.ballot.backends),
+        report_meta={
+            "page": result.name,
+            "stem": result.stem,
+            "slot_count": len(slots),
+            "calibrated": calibrated,
+        },
+        calibrated=calibrated,
+        cascade=cascade,
         summary=summary,
         dropped=result.dropped,
         notes={
@@ -96,8 +106,9 @@ def _neighbours(stem: str, siblings: Sequence[str]) -> tuple[str | None, str | N
 
 def page_rows(results: Sequence[PageResult]) -> list[dict[str, Any]]:
     """Summarise each page for the folder index and for ``run --json``."""
-    return [
-        {
+    rows: list[dict[str, Any]] = []
+    for result in results:
+        row: dict[str, Any] = {
             "page": result.name,
             "stem": result.stem,
             "slots": len(result.ballot.slots),
@@ -106,8 +117,10 @@ def page_rows(results: Sequence[PageResult]) -> list[dict[str, Any]]:
             "blank": result.blank,
             "dropped": sorted(result.dropped),
         }
-        for result in results
-    ]
+        if result.cascade is not None:
+            row["cascade"] = result.cascade.to_dict()
+        rows.append(row)
+    return rows
 
 
 def render_index(results: Sequence[PageResult]) -> str:
@@ -120,6 +133,7 @@ def render_index(results: Sequence[PageResult]) -> str:
         total_slots=total_slots,
         total_flagged=total_flagged,
         flag_rate=(total_flagged / total_slots) if total_slots else 0.0,
+        has_cascade=any("cascade" in row for row in rows),
         version=__version__,
         generated=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
     )
@@ -147,6 +161,7 @@ def _group_lines(slots: Sequence[Slot]) -> list[dict[str, Any]]:
                         "text": slot.consensus or "·",
                         "band": slot.band,
                         "agreement": slot.agreement,
+                        "uncertainty": round(slot.uncertainty, 4) if slot.uncertainty is not None else None,
                         "confirmed": slot.confirmed,
                         "contested": slot.contested,
                         "empty": not slot.consensus,
@@ -182,6 +197,8 @@ def _slot_data(slots: Sequence[Slot], backends: Sequence[str]) -> dict[str, Any]
         }
         if slot.uncertainty is not None:
             entry["uncertainty"] = round(slot.uncertainty, 4)
+        if slot.family_agreement is not None:
+            entry["family_agreement"] = round(slot.family_agreement, 4)
         if slot.mean_margin is not None:
             entry["mean_margin"] = round(slot.mean_margin, 4)
         if slot.mean_entropy is not None:

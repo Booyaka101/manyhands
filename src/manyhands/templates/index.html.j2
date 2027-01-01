@@ -29,7 +29,7 @@
     ({{ "%.1f"|format(flag_rate * 100) }}% flag rate)</div>
   <table>
     <thead><tr><th>page</th><th class="num">slots</th><th class="num">flagged</th>
-      <th class="num">rate</th><th></th></tr></thead>
+      <th class="num">rate</th>{% if has_cascade %}<th class="num">cascade</th>{% endif %}<th></th></tr></thead>
     <tbody>
     {% for row in rows %}
       <tr>
@@ -37,6 +37,11 @@
         <td class="num">{{ row.slots }}</td>
         <td class="num flag">{{ row.flagged }}</td>
         <td class="num">{{ "%.1f"|format(row.flag_rate * 100) }}%</td>
+        {% if has_cascade %}
+        <td class="num">
+          {% if row.cascade %}{{ row.cascade.lines_escalated }}/{{ row.cascade.lines_total }} escalated · {{ row.cascade.heavy_calls_saved }} saved{% else %}-{% endif %}
+        </td>
+        {% endif %}
         <td>
           {% if row.blank %}<span class="tag">blank</span>{% endif %}
           {% if row.dropped %}<span class="tag warn">{{ row.dropped|length }} backend{{ "" if row.dropped|length == 1 else "s" }} dropped</span>{% endif %}

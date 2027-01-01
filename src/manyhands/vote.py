@@ -36,6 +36,9 @@ SAME_FAMILY_FLOOR = 0.15
 #: The label a slot carries when a backend read nothing there.
 NULL_READING = ""
 
+#: Placeholder used in glossary variant keys when a null reading competes with text.
+NULL_VARIANT_TOKEN = "<null>"
+
 #: Grouping key for a null reading. A real token is ``\S+``, so its key can never be
 #: empty once punctuation-only tokens fall back to their surface form.
 _NULL_KEY = ""
@@ -265,7 +268,13 @@ def _vote_column(
             uncertainty_threshold if uncertainty_threshold is not None else DEFAULT_UNCERTAINTY_THRESHOLD
         )
     )
-    human = accepted.get(variant_key(counts)) if slot_in_question else None
+    human: str | None = None
+    if slot_in_question:
+        key = variant_key(counts)
+        human = accepted.get(key)
+        if human is None and counts.get(NULL_READING) and NULL_VARIANT_TOKEN in key.split("|"):
+            legacy_key = "|".join(part for part in key.split("|") if part != NULL_VARIANT_TOKEN)
+            human = accepted.get(legacy_key)
     if human is not None:
         consensus = human
 
@@ -351,9 +360,13 @@ def variant_key(counts: Counter[str]) -> str:
 
     Two slots anywhere in the corpus that produced the same set of competing readings
     share a key, so confirming ``Fenwick`` over ``Renwick`` once applies everywhere the
-    same disagreement recurs.
+    same disagreement recurs. When a null reading competes alongside non-empty text it
+    keeps a ``<null>`` marker so the key never collides with an uncertain unanimous slot.
     """
-    return "|".join(sorted({normalise(reading) for reading in counts if reading}))
+    keys = {normalise(reading) for reading, count in counts.items() if reading and count}
+    if counts.get(NULL_READING) and any(keys):
+        keys.add(NULL_VARIANT_TOKEN)
+    return "|".join(sorted(keys))
 
 
 def group_by_line(slots: Sequence[Slot]) -> list[list[Slot]]:

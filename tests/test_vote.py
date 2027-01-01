@@ -134,10 +134,53 @@ def test_band_boundaries(agreement, band):
 
 
 def test_variant_key_ignores_case_punctuation_and_order():
-    left = variant_key(Counter({"Fenwick,": 2, "renwick": 1, "": 1}))
+    left = variant_key(Counter({"Fenwick,": 2, "renwick": 1}))
     right = variant_key(Counter({"Renwick": 1, "'Fenwick'": 3}))
 
     assert left == right == "fenwick|renwick"
+
+
+def test_variant_key_separates_null_reading_from_unanimous_uncertain_slot():
+    with_null = variant_key(Counter({"Fenwick": 2, "": 1}))
+    unanimous = variant_key(Counter({"Fenwick": 3}))
+
+    assert with_null == "<null>|fenwick"
+    assert unanimous == "fenwick"
+    assert with_null != unanimous
+
+    # A glossary confirmation filed under <null>|fenwick must not hit unanimous-but-uncertain Fenwick.
+    uncertain = TokenConfidence(top1_logprob=-0.70, margin=0.10, entropy=1.20)
+    unanimous_slot = vote(
+        [
+            [Token("Fenwick", 0, 0, 7, uncertain)],
+            [Token("Fenwick", 0, 0, 7, uncertain)],
+            [Token("Fenwick", 0, 0, 7, uncertain)],
+        ],
+        ["a", "b", "c"],
+        glossary={with_null: "Renwick"},
+    ).slots[0]
+    assert unanimous_slot.flagged is True
+    assert unanimous_slot.consensus == "Fenwick"
+    assert unanimous_slot.confirmed is False
+
+
+def test_vote_column_falls_back_to_legacy_glossary_key_without_null_token():
+    columns = align([stream("alpha beta"), stream("alpha beta"), stream("alpha")])
+    ballot = tally(columns, ["a", "b", "c"], glossary={"beta": "Betta"})
+    slot = ballot.slots[1]
+
+    assert slot.votes == {"beta": 2, "": 1}
+    assert slot.consensus == "Betta"
+    assert slot.confirmed is True
+
+    # New <null>-qualified entry takes precedence over legacy key when both exist.
+    preferred = tally(
+        columns,
+        ["a", "b", "c"],
+        glossary={"beta": "Legacy", "<null>|beta": "Modern"},
+    ).slots[1]
+    assert preferred.consensus == "Modern"
+    assert preferred.confirmed is True
 
 
 def test_render_consensus_keeps_the_line_structure():

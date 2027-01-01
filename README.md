@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-1-light.svg"><img alt="Quick Start" src=".github/assets/btn-1-dark.svg" height="34"></picture></a>&nbsp;&nbsp;
-  <a href="https://github.com/Booyaka101/manyhands/releases/tag/v1.1.0"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg"><img alt="Release v1.1.0" src=".github/assets/btn-2-dark.svg" height="34"></picture></a>&nbsp;&nbsp;
+  <a href="https://github.com/Booyaka101/manyhands/releases/tag/v1.2.0"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg"><img alt="Release v1.2.0" src=".github/assets/btn-2-dark.svg" height="34"></picture></a>&nbsp;&nbsp;
   <a href="https://pypi.org/project/manyhands/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-3-light.svg"><img alt="PyPI Package" src=".github/assets/btn-3-dark.svg" height="34"></picture></a>
 </p>
 
@@ -93,7 +93,7 @@ manyhands-out/
     report.html       the consensus with disagreements highlighted, self-contained
 ```
 
-`report.html` opens in a browser with no server and no network. Click a highlighted word and a panel shows the cropped line region of the page image alongside one row per model.
+`report.html` opens in a browser with no server and no network. Click a highlighted word and a panel shows the cropped line region of the page image alongside one row per model (plus uncertainty metrics and `crop-cascade` savings when enabled). Click any reading or enter a custom correction to mark the slot reviewed in-browser, persisted in `localStorage`, then download a corrected `consensus.txt` or export `decisions.json`.
 
 Every transcript is cached under `<folder>/.manyhands/transcripts/<model>/` as it lands, and a page already in the cache is not read again. A run killed on page 80 of 200 picks up at page 80, and re-running after `manyhands confirm` costs no GPU time at all.
 
@@ -162,7 +162,7 @@ Inside each self-contained `report.html` and the interactive `manyhands confirm`
 | `manyhands confirm` | <kbd>Enter</kbd> | skip the current slot |
 | `manyhands confirm` | <kbd>q</kbd> | stop and keep decisions already recorded |
 
-Confirmed decisions are filed in `.manyhands/glossary.json` under the set of competing readings rather than a page and slot, so confirming `Fenwick` over `Renwick` once settles every later page where the same models repeat that disagreement. For scripting, pass `--slot 42 --reading Fenwick` to `manyhands confirm`.
+Confirmed decisions are filed in `.manyhands/glossary.json` under the set of competing readings rather than a page and slot, so confirming `Fenwick` over `Renwick` once settles every later page where the same models repeat that disagreement. For batch import from `report.html`, run `manyhands confirm <page-dir> --from-json decisions.json`; for scripting one slot, pass `--slot 42 --reading Fenwick`.
 
 <br>
 
@@ -350,7 +350,7 @@ Page `9ee628b4` gains 1166 extra slots because MinerU2.5 returned 1725 tokens ag
 | `--target-capture F` | the capture the `[met]` line is judged against, default 0.70 |
 | `--target-flag F` | the flag rate the `[met]` line is judged against, default 0.20 |
 
-**`manyhands confirm <page>`** walks flagged slots interactively, or accepts `--slot N --reading TEXT` for scripting.
+**`manyhands confirm <page>`** walks flagged slots interactively, imports exported report decisions with `--from-json PATH`, or accepts `--slot N --reading TEXT` for scripting.
 
 </details>
 
@@ -423,7 +423,7 @@ Each failure mode has a defined behaviour:
 
 **Run it on your own material.** Eight scored pages from two French documents is thin evidence. If you have an HTR-United dataset or any folder with ALTO or PAGE-XML ground truth, run `manyhands eval` and open an issue with your error-capture rate, flag rate, hand description, and backends.
 
-**Status.** `1.1.0`, and the trove classifier still says Beta. Everything documented here runs and is covered by tests; the empirical evidence remains eight scored pages on one GPU.
+**Status.** `1.2.0`, and the trove classifier still says Beta. Everything documented here runs and is covered by tests; the empirical evidence remains eight scored pages on one GPU.
 
 **Development:**
 

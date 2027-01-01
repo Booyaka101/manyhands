@@ -703,3 +703,127 @@ def test_run_folder_rejects_unknown_mode(folder):
     backends, _ = resolve_backends(STUBS, folder / ".manyhands")
     with pytest.raises(PipelineError, match="unknown mode"):
         run_folder(folder, backends, folder / "out", folder / ".manyhands", mode="bogus")
+
+
+def test_crop_cascade_cache_keys_include_geometry_and_invalidate_on_box_change(tmp_path, monkeypatch):
+    from manyhands import pipeline
+    from manyhands.layout import Band, LineCrop
+
+    page_path = _synthetic_page(tmp_path / "geom.png", lines=1, width=600, height=300)
+    workspace = tmp_path / ".manyhands"
+    img_a = Image.new("RGB", (400, 60), "white")
+    img_b = Image.new("RGB", (420, 60), "white")
+    crop_sets = [
+        [LineCrop(index=0, band=Band(50, 50, 400, 40), crop_box=(34, 42, 466, 98), image=img_a)],
+        [LineCrop(index=0, band=Band(50, 50, 400, 40), crop_box=(20, 30, 480, 110), image=img_b)],
+    ]
+    call_idx = {"n": 0}
+
+    def fake_segment(_page):
+        selected = crop_sets[call_idx["n"]]
+        call_idx["n"] += 1
+        return selected
+
+    monkeypatch.setattr(pipeline, "segment_line_crops", fake_segment)
+    confident = [TokenConfidence(-0.01, margin=6.0, entropy=0.02)] * 3
+
+    class CountingStub:
+        def __init__(self, model_id: str, word: str) -> None:
+            self.model_id = model_id
+            self.word = word
+            self.calls = 0
+
+        def transcribe(self, _image_path: Path) -> Transcript:
+            self.calls += 1
+            return build_transcript(self.model_id, self.word, token_confidences=confident)
+
+        def release(self) -> None:
+            pass
+
+    fast_a = CountingStub("fast-a", "Alpha one two")
+    fast_b = CountingStub("fast-b", "Beta one two")
+    heavy_c = CountingStub("heavy-c", "Alpha one two")
+
+    run_crop_cascade_pages(
+        [(page_path.name, page_path)], [fast_a, fast_b, heavy_c], workspace, reuse=True
+    )
+    assert fast_a.calls == 1
+    assert fast_b.calls == 1
+    assert heavy_c.calls == 1
+
+    # Changed crop_box must miss the stale cache and re-transcribe both Stage 1 and Stage 2.
+    fast_a.word = "Gamma one two"
+    fast_b.word = "Delta one two"
+    heavy_c.word = "Gamma one two"
+    results = run_crop_cascade_pages(
+        [(page_path.name, page_path)], [fast_a, fast_b, heavy_c], workspace, reuse=True
+    )
+    assert fast_a.calls == 2
+    assert fast_b.calls == 2
+    assert heavy_c.calls == 2
+    assert [s.consensus for s in results[0].ballot.slots] == ["Gamma", "one", "two"]
+
+    cached_files = sorted(p.stem for p in (workspace / "transcripts" / "fast-a").glob("*.json"))
+    assert cached_files == ["geom__line-0000_20-30-480-110", "geom__line-0000_34-42-466-98"]
+    heavy_cached = sorted(p.stem for p in (workspace / "transcripts" / "heavy-c").glob("*.json"))
+    assert heavy_cached == ["geom__line-0000_20-30-480-110", "geom__line-0000_34-42-466-98"]
+
+
+def test_crop_cascade_emits_on_transcript_live_per_model_page(tmp_path):
+    p1 = _synthetic_page(tmp_path / "p001.png", lines=1, width=600, height=300)
+    p2 = _synthetic_page(tmp_path / "p002.png", lines=1, width=600, height=300)
+    workspace = tmp_path / ".manyhands"
+    confident = [TokenConfidence(-0.01, margin=6.0, entropy=0.02)]
+    events: list[str] = []
+
+    class LiveStub:
+        def __init__(self, model_id: str, word: str) -> None:
+            self.model_id = model_id
+            self.word = word
+
+        def transcribe(self, image_path: Path) -> Transcript:
+            events.append(f"run:{self.model_id}:{image_path.stem.split('__')[0]}")
+            return build_transcript(self.model_id, self.word, token_confidences=confident)
+
+        def release(self) -> None:
+            events.append(f"release:{self.model_id}")
+
+    fast_a = LiveStub("fast-a", "Fenwick")
+    fast_b = LiveStub("fast-b", "Renwick")
+    heavy_c = LiveStub("heavy-c", "Fenwick")
+
+    run_crop_cascade_pages(
+        [(p1.name, p1), (p2.name, p2)],
+        [fast_a, fast_b, heavy_c],
+        workspace,
+        on_transcript=lambda page_name, t: events.append(f"cb:{t.backend}:{page_name}"),
+    )
+
+    assert events.index("cb:fast-a:p001.png") < events.index("run:fast-a:p002")
+    assert events.index("cb:fast-a:p002.png") < events.index("release:fast-a")
+    assert events.index("cb:fast-b:p001.png") < events.index("run:fast-b:p002")
+    assert events.index("cb:fast-b:p002.png") < events.index("release:fast-b")
+    assert events.index("cb:heavy-c:p001.png") < events.index("run:heavy-c:p002")
+    assert events.index("cb:heavy-c:p002.png") < events.index("release:heavy-c")
+
+
+def test_cache_transcript_writes_atomically_and_cleans_up_on_failure(tmp_path, monkeypatch):
+    from manyhands import backends, pipeline
+
+    workspace = tmp_path / ".manyhands"
+    first = build_transcript("atomic-model", "original reading")
+    cache_transcript(first, "p001", workspace)
+    directory = backends.cache_dir(workspace, "atomic-model")
+    target = directory / "p001.json"
+    original_content = target.read_text(encoding="utf-8")
+    assert list(directory.glob("*.tmp")) == []
+
+    def boom(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.os, "replace", boom)
+    with pytest.raises(OSError, match="disk full"):
+        cache_transcript(build_transcript("atomic-model", "partial write"), "p001", workspace)
+
+    assert target.read_text(encoding="utf-8") == original_content
+    assert list(directory.glob("*.tmp")) == []
