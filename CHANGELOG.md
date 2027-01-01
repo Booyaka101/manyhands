@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+Interactive in-report proofreading, calibrated uncertainty and cascade UI, and cache, progress, glossary, and evaluation fixes.
+
+- Calibrated uncertainty and `crop-cascade` telemetry in `report.html` and `index.html`: when uncertainty scores are present, reports label the count `flagged` instead of `disagreed`, explain unanimous-but-uncertain tokens in the legend and word tooltips, and display `uncertainty`, `family agreement`, `margin`, and `entropy` in the side panel. Pages run in `crop-cascade` mode show a compact header chip and an index column with escalated line counts and heavy calls saved.
+- Offline interactive proofreading inside `report.html`: clicking any model reading button (or typing a custom reading and pressing Enter) updates the word live with a `reviewed` indicator, persists decisions in `localStorage` keyed by page stem and slot count, and provides `Download corrected .txt` and `Export decisions.json`. Replaced `window.onresize` assignment with a single `resize` event listener and guarded `n`/`p` shortcuts while typing in form inputs.
+- `manyhands confirm <page> --from-json PATH` imports exported `decisions.json` arrays directly into `.manyhands/glossary.json` with validation against the target page's flagged slots.
+- Geometry-aware `crop-cascade` line cache keys (`pipeline._line_stem`) append `LineCrop.crop_box` coordinates so changing line segmentation or padding never serves stale line transcripts.
+- Live `crop-cascade` progress callbacks emit `on_transcript` per model-page as each Stage 1 and Stage 2 backend finishes a page instead of deferring all callbacks to final assembly, while keeping heavy backends unloaded when no lines escalate.
+- Atomic `cache_transcript` writes to a sibling temporary file in the same directory and moves it into place with `os.replace`, cleaning up on error.
+- `vote.variant_key` retains a `<null>` marker when `NULL_READING` competes alongside non-empty readings so `{"Fenwick": 2, "": 1}` (`<null>|fenwick`) never collides with unanimous-but-uncertain `{"Fenwick": 3}` (`fenwick`), with legacy glossary read fallback in `_vote_column`.
+- `evaluate.score_page` checks `i2 - 1` (and trailing zero-width gaps at `i2 - 1` and `i2`) when attributing missing characters in `replace` hunks.
+
 ## 1.1.0
 
 Line-crop cascade mode and logprob-margin uncertainty calibration.
