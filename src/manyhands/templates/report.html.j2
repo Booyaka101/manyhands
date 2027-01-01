@@ -17,6 +17,9 @@
   header { padding-top: 28px; }
   h1 { font-size: 22px; margin: 0 0 4px; }
   .sub { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #665f52; }
+  .chip { display: inline-block; margin-top: 10px; padding: 3px 9px; border-radius: 3px;
+          border: 1px solid #d7d0c1; background: #f3efe6; color: #4e473b;
+          font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
   .stats { display: flex; flex-wrap: wrap; gap: 18px; margin: 18px 0 6px;
            font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; }
   .stats b { font-size: 20px; display: block; font-weight: 600; }
@@ -41,6 +44,10 @@
   .w.sel { outline: 2px solid #1b1b1b; outline-offset: 1px; }
   .w.empty { color: #a49c8c; }
   .w.confirmed::after { content: "✓"; font-size: 10px; vertical-align: super; color: #4c6b32; }
+  .w.reviewed { background: #e3efe0; box-shadow: inset 0 -2px 0 #3f6a34; }
+  .w.reviewed::after { content: " reviewed"; font: 10px/1 ui-monospace, Menlo, Consolas, monospace;
+                       vertical-align: super; color: #3f6a34; }
+  :where(.w[data-slot], button, input):focus-visible { outline: 2px solid #1b1b1b; outline-offset: 2px; }
   aside { position: sticky; top: 18px; background: #fff; border: 1px solid var(--rule);
           border-radius: 4px; padding: 18px; }
   aside h2 { font-size: 14px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .08em;
@@ -63,6 +70,26 @@
   td.reading { font: 15px/1.4 Georgia, serif; }
   td.none { color: #b4ad9d; font-style: italic; }
   tr.win td.reading { font-weight: 700; }
+  .reading-btn { appearance: none; border: 0; background: transparent; color: inherit;
+                 font: inherit; text-align: left; padding: 2px 6px; min-height: 28px;
+                 width: 100%; border-radius: 3px; cursor: pointer; }
+  .reading-btn:hover { background: #f3efe6; }
+  .reading-btn.accepted { background: #e3efe0; color: #24451c; box-shadow: inset 0 0 0 1px #3f6a34; }
+  .custom-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  .custom-form label { width: 100%; font: 11px/1.3 ui-monospace, Menlo, Consolas, monospace;
+                       color: #665f52; text-transform: uppercase; letter-spacing: .06em; }
+  .custom-form input { flex: 1 1 160px; min-width: 0; min-height: 32px; padding: 4px 8px;
+                       border: 1px solid #c9c1b2; border-radius: 3px;
+                       font: 14px/1.4 Georgia, serif; color: var(--ink); background: #fff; }
+  .btn { appearance: none; min-height: 32px; padding: 5px 10px; border: 1px solid #c9c1b2;
+         border-radius: 3px; background: #f6f3ec; color: var(--ink); cursor: pointer;
+         font: 12px/1.3 ui-monospace, Menlo, Consolas, monospace; }
+  .btn:hover { background: #ebe5d8; }
+  .btn.primary { background: #1b1b1b; border-color: #1b1b1b; color: #fbfaf7; }
+  .btn.primary:hover { background: #33312c; }
+  .review-actions { margin-top: 14px; padding-top: 12px; border-top: 1px solid #eee8dc;
+                    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #review-count { width: 100%; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #665f52; }
   footer { margin: 36px 0 60px; font-size: 13px; color: #5a5346; }
   footer h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em;
               font-family: ui-monospace, Menlo, Consolas, monospace; }
@@ -82,21 +109,34 @@
   <h1>{{ page }}</h1>
   <div class="sub">{{ summary.voters }} backend{{ "" if summary.voters == 1 else "s" }} voted &middot;
     {{ backends|join(" · ") }}</div>
+  {% if cascade %}
+  <div class="chip">crop-cascade &middot; {{ cascade.lines_escalated }}/{{ cascade.lines_total }}
+    lines escalated &middot; {{ cascade.heavy_calls_saved }}
+    heavy call{{ "" if cascade.heavy_calls_saved == 1 else "s" }} saved</div>
+  {% endif %}
   <div class="stats">
     <div><b>{{ summary.total }}</b>slots</div>
-    <div><b>{{ summary.flagged }}</b>disagreed</div>
+    <div><b>{{ summary.flagged }}</b>{{ "flagged" if calibrated else "disagreed" }}</div>
     <div><b>{{ "%.1f"|format(summary.flag_rate * 100) }}%</b>flag rate</div>
     <div><b>{{ summary.bands.red }}</b>red</div>
     <div><b>{{ summary.bands.amber }}</b>amber</div>
     <div><b>{{ summary.bands.pale }}</b>pale</div>
   </div>
   <div class="legend">
+    {% if calibrated %}
+    <span class="w red">high uncertainty (eff &lt; 0.5)</span>
+    <span class="w amber">medium (0.5 to 0.8)</span>
+    <span class="w pale">low (above 0.8)</span>
+    <span>unanimous but uncertain tokens are flagged too</span>
+    <span>unmarked = agreed and confident</span>
+    {% else %}
     <span class="w red">agreement &lt; 0.5</span>
     <span class="w amber">0.5 to 0.8</span>
     <span class="w pale">above 0.8, below 1.0</span>
     <span>unmarked = every backend agreed</span>
+    {% endif %}
     {% if summary.confirmed %}<span class="w confirmed">you confirmed this reading</span>{% endif %}
-    <span class="keys">n / p step through the disagreements</span>
+    <span class="keys">{{ "n / p step through flagged words" if calibrated else "n / p step through the disagreements" }}</span>
   </div>
 </header>
 
@@ -113,22 +153,35 @@
         {%- for slot in entry.slots %}
         <span class="w {{ slot.band }}{{ ' empty' if slot.empty }}{{ ' confirmed' if slot.confirmed }}"
               {% if slot.band != 'ok' %}data-slot="{{ slot.i }}" tabindex="0" role="button"
-              title="agreement {{ '%.2f'|format(slot.agreement) }}"{% endif %}>{{ slot.text }}</span>
+              title="{% if slot.uncertainty is not none %}uncertainty {{ '%.2f'|format(slot.uncertainty) }} · agreement {{ '%.2f'|format(slot.agreement) }}{% if slot.agreement == 1.0 %} (unanimous but uncertain){% endif %}{% else %}agreement {{ '%.2f'|format(slot.agreement) }}{% endif %}"{% endif %}>{{ slot.text }}</span>
         {%- endfor %}
       </span>
       {% endfor %}
     </div>
     <aside>
       <h2 id="panel-title">Pick a highlighted word</h2>
-      <div id="panel-empty">Every highlighted word is one the backends read differently.
+      <div id="panel-empty">{% if calibrated %}Every highlighted word disagreed across backends or had
+        low calibrated confidence (including unanimous-but-uncertain tokens).{% else %}Every highlighted
+        word is one the backends read differently.{% endif %}
         Click one to see the page image and what each model returned.</div>
       <div id="panel" hidden>
         <div id="crop-wrap"><img id="crop" alt="Cropped region of the page"><div id="crop-box"></div></div>
         <p id="no-crop" class="warn" hidden>No crop for this word. manyhands could not find its line on the page image.</p>
         <table>
-          <thead><tr><th>backend</th><th>reading</th></tr></thead>
+          <thead><tr><th scope="col">backend</th><th scope="col">reading (click to accept)</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
+        <form id="custom-form" class="custom-form">
+          <label for="custom-reading">Custom reading</label>
+          <input id="custom-reading" type="text" autocomplete="off" placeholder="Type reading and press Enter">
+          <button type="submit" class="btn primary">Accept</button>
+          <button type="button" id="revert-btn" class="btn" hidden>Revert</button>
+        </form>
+      </div>
+      <div class="review-actions">
+        <span id="review-count" aria-live="polite">0 reviewed</span>
+        <button type="button" id="download-txt" class="btn">Download corrected .txt</button>
+        <button type="button" id="export-json" class="btn">Export decisions.json</button>
       </div>
     </aside>
   </div>
@@ -170,10 +223,12 @@
   <p>manyhands {{ version }} · generated {{ generated }}</p>
 </footer>
 
+<script id="report-meta" type="application/json">{{ report_meta|script_json }}</script>
 <script id="slot-data" type="application/json">{{ slot_data|script_json }}</script>
 <script id="crop-data" type="application/json">{{ crops|script_json }}</script>
 <script>
 (function () {
+  const reportMeta = JSON.parse(document.getElementById('report-meta').textContent);
   const slots = JSON.parse(document.getElementById('slot-data').textContent);
   const crops = JSON.parse(document.getElementById('crop-data').textContent);
   const panel = document.getElementById('panel');
@@ -183,23 +238,138 @@
   const crop = document.getElementById('crop');
   const box = document.getElementById('crop-box');
   const wrap = document.getElementById('crop-wrap');
+  const customForm = document.getElementById('custom-form');
+  const customInput = document.getElementById('custom-reading');
+  const revertBtn = document.getElementById('revert-btn');
+  const reviewCount = document.getElementById('review-count');
+  const downloadTxtBtn = document.getElementById('download-txt');
+  const exportJsonBtn = document.getElementById('export-json');
   if (!panel) return;
+
+  const storageKey = 'manyhands-review:' + reportMeta.stem + ':' + reportMeta.slot_count;
+  const reviews = loadReviews();
+  const flagged = Array.prototype.slice.call(document.querySelectorAll('[data-slot]'));
+  const nodeBySlot = {};
+  flagged.forEach(function (node) { nodeBySlot[node.dataset.slot] = node; });
+
   let selected = null;
+  let selectedId = null;
+  let placeCurrentCrop = null;
+
+  window.addEventListener('resize', function () {
+    if (placeCurrentCrop) placeCurrentCrop();
+  });
+
+  function loadReviews() {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(storageKey) || '{}');
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+    } catch (_) {
+      return {};
+    }
+    return {};
+  }
+
+  function saveReviews() {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(reviews));
+    } catch (_) {
+      // Ignore storage errors on restricted file:// contexts.
+    }
+  }
+
+  function updateReviewCount() {
+    const count = Object.keys(reviews).length;
+    reviewCount.textContent = count + ' reviewed';
+  }
+
+  function formatTooltip(slot, reviewed) {
+    const parts = [];
+    if (slot.uncertainty !== undefined) {
+      parts.push('uncertainty ' + slot.uncertainty.toFixed(2));
+      parts.push('agreement ' + slot.agreement.toFixed(2) + (slot.agreement === 1 ? ' (unanimous but uncertain)' : ''));
+    } else {
+      parts.push('agreement ' + slot.agreement.toFixed(2));
+    }
+    if (reviewed) parts.push('reviewed');
+    return parts.join(' · ');
+  }
+
+  function renderSlotNode(id, node) {
+    const slot = slots[id];
+    const decision = reviews[id];
+    const value = decision ? decision.reading : slot.consensus;
+    node.textContent = value || '·';
+    node.classList.toggle('empty', !value);
+    node.classList.toggle('reviewed', Boolean(decision));
+    node.title = formatTooltip(slot, Boolean(decision));
+  }
+
+  function acceptReading(id, value) {
+    const slot = slots[id];
+    const node = nodeBySlot[id];
+    if (!slot || !node) return;
+    reviews[id] = {
+      page: reportMeta.page,
+      slot: Number(id),
+      reading: value,
+      votes: slot.votes,
+    };
+    saveReviews();
+    renderSlotNode(id, node);
+    updateReviewCount();
+    if (selectedId === id) show(id, node);
+  }
+
+  function revertReading(id) {
+    const node = nodeBySlot[id];
+    if (!reviews[id] || !node) return;
+    delete reviews[id];
+    saveReviews();
+    renderSlotNode(id, node);
+    updateReviewCount();
+    if (selectedId === id) show(id, node);
+  }
+
+  function buildMetaLine(slot, decision) {
+    const parts = ['agreement ' + slot.agreement.toFixed(2)];
+    if (slot.uncertainty !== undefined) {
+      parts.push('uncertainty ' + slot.uncertainty.toFixed(2));
+    }
+    if (slot.family_agreement !== undefined) {
+      parts.push('family agreement ' + slot.family_agreement.toFixed(2));
+    }
+    if (slot.mean_margin !== undefined) {
+      parts.push('margin ' + slot.mean_margin.toFixed(2));
+    }
+    if (slot.mean_entropy !== undefined) {
+      parts.push('entropy ' + slot.mean_entropy.toFixed(2));
+    }
+    if (slot.contested) parts.push('contested');
+    if (slot.confirmed) parts.push('confirmed');
+    if (decision) parts.push('reviewed');
+    return parts.join(' · ');
+  }
 
   function show(id, node) {
     const slot = slots[id];
     if (!slot) return;
     if (selected) selected.classList.remove('sel');
     selected = node;
+    selectedId = id;
     node.classList.add('sel');
 
-    title.textContent = slot.consensus || '(read as nothing)';
+    const decision = reviews[id];
+    const currentText = decision ? decision.reading : slot.consensus;
+    title.textContent = currentText || '(read as nothing)';
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = 'agreement ' + slot.agreement.toFixed(2) +
-      (slot.uncertainty !== undefined ? ' · uncertainty ' + slot.uncertainty.toFixed(2) : '') +
-      (slot.contested ? ' · contested' : '') + (slot.confirmed ? ' · confirmed' : '');
+    meta.textContent = buildMetaLine(slot, decision);
     title.appendChild(meta);
+
+    customInput.value = decision ? decision.reading : '';
+    revertBtn.hidden = !decision;
+
     rows.textContent = '';
     slot.readings.forEach(function (pair) {
       const tr = document.createElement('tr');
@@ -207,8 +377,26 @@
       const backend = document.createElement('td');
       backend.textContent = pair[0];
       const reading = document.createElement('td');
-      reading.className = pair[1] === null ? 'reading none' : 'reading';
-      reading.textContent = pair[1] === null ? 'read nothing here' : pair[1];
+      const value = pair[1] === null ? '' : pair[1];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'reading-btn';
+      const isAccepted = Boolean(decision) && decision.reading === value;
+      if (isAccepted) btn.classList.add('accepted');
+      btn.setAttribute('aria-pressed', isAccepted ? 'true' : 'false');
+      if (pair[1] === null) {
+        reading.className = 'reading none';
+        btn.textContent = 'read nothing here';
+        btn.setAttribute('aria-label', 'Accept empty reading from ' + pair[0]);
+      } else {
+        reading.className = 'reading';
+        btn.textContent = pair[1];
+        btn.setAttribute('aria-label', 'Accept reading ' + pair[1] + ' from ' + pair[0]);
+      }
+      btn.addEventListener('click', function () {
+        acceptReading(id, value);
+      });
+      reading.appendChild(btn);
       tr.appendChild(backend); tr.appendChild(reading); rows.appendChild(tr);
     });
 
@@ -227,9 +415,12 @@
         box.hidden = false;
         wrap.scrollLeft = left + width / 2 - wrap.clientWidth / 2;
       };
-      if (crop.complete) place(); else crop.onload = place;
-      window.onresize = place;
+      placeCurrentCrop = place;
+      if (crop.complete) place(); else crop.onload = function () {
+        if (placeCurrentCrop === place) place();
+      };
     } else {
+      placeCurrentCrop = null;
       wrap.hidden = true;
       box.hidden = true;
     }
@@ -238,7 +429,76 @@
     panel.hidden = false;
   }
 
-  const flagged = Array.prototype.slice.call(document.querySelectorAll('[data-slot]'));
+  function downloadFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function buildCorrectedText() {
+    const out = [];
+    document.querySelectorAll('.ln').forEach(function (lineEl) {
+      const words = [];
+      lineEl.querySelectorAll('.w').forEach(function (wordEl) {
+        if (wordEl.classList.contains('empty')) return;
+        words.push(wordEl.textContent);
+      });
+      if (words.length) out.push(words.join(' '));
+    });
+    return out.join('\n') + '\n';
+  }
+
+  function buildDecisions() {
+    return Object.keys(reviews)
+      .map(Number)
+      .sort(function (a, b) { return a - b; })
+      .map(function (num) {
+        const key = String(num);
+        const item = reviews[key];
+        return {
+          page: reportMeta.page,
+          slot: num,
+          reading: item.reading,
+          votes: slots[key].votes,
+        };
+      });
+  }
+
+  Object.keys(reviews).forEach(function (id) {
+    if (slots[id] && nodeBySlot[id]) {
+      renderSlotNode(id, nodeBySlot[id]);
+    } else {
+      delete reviews[id];
+    }
+  });
+  updateReviewCount();
+
+  customForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    if (!selectedId) return;
+    const value = customInput.value.trim();
+    if (!value) return;
+    acceptReading(selectedId, value);
+  });
+
+  revertBtn.addEventListener('click', function () {
+    if (selectedId) revertReading(selectedId);
+  });
+
+  downloadTxtBtn.addEventListener('click', function () {
+    downloadFile('consensus.txt', buildCorrectedText(), 'text/plain;charset=utf-8');
+  });
+
+  exportJsonBtn.addEventListener('click', function () {
+    downloadFile('decisions.json', JSON.stringify(buildDecisions(), null, 2) + '\n', 'application/json;charset=utf-8');
+  });
+
   flagged.forEach(function (node) {
     node.addEventListener('click', function () { show(node.dataset.slot, node); });
     node.addEventListener('keydown', function (event) {
@@ -260,6 +520,10 @@
 
   document.addEventListener('keydown', function (event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+      return;
+    }
     if (event.key === 'n') step(1);
     else if (event.key === 'p') step(-1);
   });

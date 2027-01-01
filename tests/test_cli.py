@@ -469,24 +469,33 @@ def test_run_and_eval_crop_cascade_cli_from_cached_line_transcripts(tmp_path):
     draw.rectangle([80, 220, 720, 260], fill="black")
     img.save(folder / "p001.png", format="PNG")
 
+    from manyhands.layout import segment_line_crops
+    from manyhands.pipeline import _line_stem
+
+    with Image.open(folder / "p001.png") as page_img:
+        crops = segment_line_crops(page_img)
+    assert len(crops) == 2
+    stem_0 = _line_stem(folder / "p001.png", crops[0])
+    stem_1 = _line_stem(folder / "p001.png", crops[1])
+
     confident = [TokenConfidence(-0.01, margin=6.0, entropy=0.02)] * 2
     workspace = folder / ".manyhands"
     # Line 0: unanimous & confident (heavy stub-c skipped).
     # Line 1: stub-a vs stub-b disagree (heavy stub-c escalated).
     cache_transcript(
-        build_transcript("stub-a", "Line one", token_confidences=confident), "p001__line-0000", workspace
+        build_transcript("stub-a", "Line one", token_confidences=confident), stem_0, workspace
     )
     cache_transcript(
-        build_transcript("stub-b", "Line one", token_confidences=confident), "p001__line-0000", workspace
+        build_transcript("stub-b", "Line one", token_confidences=confident), stem_0, workspace
     )
     cache_transcript(
-        build_transcript("stub-a", "John Fenwick", token_confidences=confident), "p001__line-0001", workspace
+        build_transcript("stub-a", "John Fenwick", token_confidences=confident), stem_1, workspace
     )
     cache_transcript(
-        build_transcript("stub-b", "John Renwick", token_confidences=confident), "p001__line-0001", workspace
+        build_transcript("stub-b", "John Renwick", token_confidences=confident), stem_1, workspace
     )
     cache_transcript(
-        build_transcript("stub-c", "John Fenwick", token_confidences=confident), "p001__line-0001", workspace
+        build_transcript("stub-c", "John Fenwick", token_confidences=confident), stem_1, workspace
     )
 
     run_result = invoke("run", folder, "--backends", STUBS, "--mode", "crop-cascade")
@@ -541,4 +550,77 @@ def test_confirm_accepts_unanimous_slot_flagged_by_uncertainty(tmp_path):
     )
     assert confirm_result.exit_code == 0, output(confirm_result)
     assert "confirmed slot 4 as 'Fenwick'" in output(confirm_result)
+
+
+def test_confirm_from_json_imports_exported_decisions(page_folder, tmp_path):
+    invoke("run", page_folder, "--backends", STUBS)
+    page_dir = page_folder / "manyhands-out" / "p001"
+    payload = json.loads((page_dir / "agreement.json").read_text(encoding="utf-8"))
+    contested = next(entry for entry in payload["slots"] if entry["agreement"] < 1.0)
+    decisions_path = tmp_path / "decisions.json"
+    decisions_path.write_text(
+        json.dumps(
+            [
+                {
+                    "page": payload["page"],
+                    "slot": contested["i"],
+                    "reading": "Fenwick",
+                    "votes": contested["votes"],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = invoke("confirm", page_dir, "--from-json", decisions_path)
+    glossary = json.loads((page_folder / ".manyhands" / "glossary.json").read_text(encoding="utf-8"))
+
+    assert result.exit_code == 0, output(result)
+    assert f"confirmed 1 reading into {page_folder / '.manyhands' / 'glossary.json'}" in result.output
+    assert [entry["reading"] for entry in glossary["entries"].values()] == ["Fenwick"]
+
+
+def test_confirm_from_json_validates_inputs(page_folder, tmp_path):
+    invoke("run", page_folder, "--backends", STUBS)
+    page_dir = page_folder / "manyhands-out" / "p001"
+    decisions_path = tmp_path / "decisions.json"
+    decisions_path.write_text("[]", encoding="utf-8")
+
+    # Cannot combine with --slot or --reading.
+    conflict = invoke("confirm", page_dir, "--from-json", decisions_path, "--slot", "4")
+    assert conflict.exit_code == 2
+    assert "cannot be combined" in output(conflict)
+
+    # Empty array succeeds cleanly.
+    empty = invoke("confirm", page_dir, "--from-json", decisions_path)
+    assert empty.exit_code == 0
+    assert "confirmed 0 readings into" in empty.output
+
+    # Wrong page fails without saving.
+    decisions_path.write_text(
+        json.dumps([{"page": "other.jpg", "slot": 4, "reading": "Fenwick", "votes": {}}]),
+        encoding="utf-8",
+    )
+    wrong_page = invoke("confirm", page_dir, "--from-json", decisions_path)
+    assert wrong_page.exit_code == 2
+    assert "targets page 'other.jpg'" in output(wrong_page)
+
+    # Unflagged slot fails cleanly.
+    decisions_path.write_text(
+        json.dumps([{"page": "p001.jpg", "slot": 0, "reading": "Buried", "votes": {}}]),
+        encoding="utf-8",
+    )
+    unflagged = invoke("confirm", page_dir, "--from-json", decisions_path)
+    assert unflagged.exit_code == 2
+    assert "not a flagged slot" in output(unflagged)
+
+    # Boolean slot or malformed JSON fails cleanly.
+    decisions_path.write_text(
+        json.dumps([{"page": "p001.jpg", "slot": True, "reading": "Fenwick", "votes": {}}]),
+        encoding="utf-8",
+    )
+    bad_slot = invoke("confirm", page_dir, "--from-json", decisions_path)
+    assert bad_slot.exit_code == 2
+    assert "missing an integer 'slot'" in output(bad_slot)
+    assert not (page_folder / ".manyhands" / "glossary.json").exists()
 

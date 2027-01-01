@@ -255,3 +255,86 @@ def test_the_templates_ship_inside_the_wheel():
         "index.html.j2",
         "report.html.j2",
     ]
+
+
+def test_calibrated_report_renders_metrics_legend_and_tooltips():
+    from manyhands.backends import build_transcript
+    from manyhands.text import TokenConfidence
+
+    confident = TokenConfidence(-0.01, margin=6.0, entropy=0.02)
+    uncertain = TokenConfidence(-0.70, margin=0.12, entropy=1.10)
+    readings = [
+        build_transcript(
+            "allenai/olmOCR-2-7B-1025",
+            "John Henry Renwick",
+            token_confidences=[confident, confident, uncertain],
+        ),
+        build_transcript(
+            "nanonets/Nanonets-OCR2-3B",
+            "John Henry Renwick",
+            token_confidences=[confident, confident, uncertain],
+        ),
+        build_transcript(
+            "PaddlePaddle/PaddleOCR-VL-1.5",
+            "John Henry Renwick",
+            token_confidences=[confident, confident, uncertain],
+        ),
+    ]
+    calibrated = vote_page("journal-p001.jpg", PAGE, readings)
+    html = render_page(calibrated)
+    data = json_block(html, "slot-data")
+    slot = next(s for s in calibrated.ballot.slots if s.flagged)
+    entry = data[str(slot.index)]
+
+    assert f"<b>{calibrated.flagged}</b>flagged" in html
+    assert "disagreed" not in html.split("</header>")[0]
+    assert "unanimous but uncertain tokens are flagged too" in html
+    assert "unanimous but uncertain" in html
+    assert entry["family_agreement"] == pytest.approx(1.0)
+    assert entry["mean_margin"] == pytest.approx(0.12)
+    assert entry["mean_entropy"] == pytest.approx(1.10)
+    assert "family agreement " in html
+    assert "margin " in html
+    assert "entropy " in html
+
+
+def test_cascade_chip_and_index_column_render_savings(result):
+    from manyhands.pipeline import CascadeStats
+
+    result.cascade = CascadeStats(
+        lines_total=4,
+        lines_escalated=1,
+        lines_skipped=3,
+        fast_backends=["fast-a"],
+        heavy_backends=["heavy-b"],
+        escalated_line_indices=[2],
+        heavy_calls_made=1,
+        heavy_calls_saved=3,
+    )
+    try:
+        page_html = render_page(result)
+        index_html = render_index([result])
+    finally:
+        result.cascade = None
+
+    assert "crop-cascade" in page_html
+    assert "1/4" in page_html
+    assert "3\n    heavy calls saved" in page_html or "3 heavy calls saved" in page_html
+    assert "<th>" not in index_html or '<th class="num">cascade</th>' in index_html
+    assert "1/4 escalated" in index_html
+    assert "3 saved" in index_html
+
+
+def test_report_uses_add_event_listener_for_resize_and_ships_review_controls(html):
+    assert "window.onresize" not in html
+    assert "window.addEventListener('resize'" in html
+    assert "Download corrected .txt" in html
+    assert "Export decisions.json" in html
+    assert 'id="custom-reading"' in html
+    assert "manyhands-review:" in html
+    assert "localStorage" in html
+    assert "tagName === 'INPUT'" in html
+    meta = json_block(html, "report-meta")
+    assert meta["stem"] == "journal-p001"
+    assert meta["calibrated"] is False
+    assert meta["slot_count"] > 0

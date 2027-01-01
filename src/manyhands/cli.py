@@ -297,11 +297,22 @@ def confirm(
     reading: Annotated[
         str | None, typer.Option("--reading", help="The reading to accept for --slot.")
     ] = None,
+    from_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--from-json",
+            exists=True,
+            dir_okay=False,
+            help="Import a decisions.json array exported from report.html.",
+        ),
+    ] = None,
     workspace_option: Annotated[
         Path | None, typer.Option("--workspace", help="The .manyhands folder to write into.")
     ] = None,
 ) -> None:
     """Record the readings you accept into the corpus glossary."""
+    if from_json is not None and (slot is not None or reading is not None):
+        raise _fail("--from-json cannot be combined with --slot or --reading.")
     if reading is not None and slot is None:
         raise _fail("--reading needs --slot: it says which slot the reading is for.")
     try:
@@ -319,7 +330,7 @@ def confirm(
         for entry in payload.get("slots", [])
         if entry.get("flagged", entry.get("agreement", 1.0) < 1.0)
     ]
-    if not slots:
+    if not slots and from_json is None:
         name = payload.get("page", agreement_path.parent.name)
         typer.echo(f"{name}: nothing to confirm, every backend agreed.")
         return
@@ -329,6 +340,27 @@ def confirm(
     except GlossaryError as exc:
         raise _fail(str(exc)) from exc
     page_name = str(payload.get("page", agreement_path.parent.name))
+
+    if from_json is not None:
+        decisions = _load_decisions(from_json)
+        by_index = {entry.get("i"): entry for entry in slots}
+        pending: list[tuple[dict[str, Any], str]] = []
+        for item in decisions:
+            item_page = item.get("page")
+            if item_page is not None and str(item_page) != page_name:
+                raise _fail(
+                    f"decision for slot {item['slot']} targets page {item_page!r}, not {page_name!r}."
+                )
+            entry = by_index.get(item["slot"])
+            if entry is None:
+                raise _fail(f"slot {item['slot']} is not a flagged slot on this page.")
+            pending.append((entry, item["reading"]))
+        for entry, choice in pending:
+            _record(glossary, entry, choice, page_name)
+        if pending:
+            glossary.save()
+        typer.echo(f"confirmed {plural(len(pending), 'reading')} into {glossary.path}")
+        return
 
     if slot is not None:
         entry = next((item for item in slots if item.get("i") == slot), None)
@@ -388,6 +420,30 @@ def _prompt_slot(entry: dict[str, Any]) -> str | None:
     if answer.isdigit() and 1 <= int(answer) <= len(options):
         return options[int(answer) - 1]
     return answer
+
+
+def _load_decisions(path: Path) -> list[dict[str, Any]]:
+    """Load and validate a ``decisions.json`` export from ``report.html``."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise _fail(f"cannot read {path}: {exc}") from exc
+    if not isinstance(raw, list):
+        raise _fail(f"{path} must contain a JSON array of decision objects.")
+    decisions: list[dict[str, Any]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise _fail(f"{path}: decision {index} must be an object.")
+        slot_id = item.get("slot")
+        choice = item.get("reading")
+        if not isinstance(slot_id, int) or isinstance(slot_id, bool):
+            raise _fail(f"{path}: decision {index} is missing an integer 'slot'.")
+        if not isinstance(choice, str):
+            raise _fail(f"{path}: decision {index} is missing a string 'reading'.")
+        if "votes" in item and not isinstance(item["votes"], dict):
+            raise _fail(f"{path}: decision {index} has a non-object 'votes' field.")
+        decisions.append(item)
+    return decisions
 
 
 def _record(glossary: Glossary, entry: dict[str, Any], choice: str, page: str) -> None:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import statistics
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -384,6 +386,99 @@ def _materialize_page_crops(
     return materialized
 
 
+def _line_stem(image_path: Path, crop: LineCrop) -> str:
+    """Build a cache stem incorporating crop box geometry."""
+    left, top, right, bottom = crop.crop_box
+    return f"{image_path.stem}__line-{crop.index:04d}_{left}-{top}-{right}-{bottom}"
+
+
+def _transcribe_line_cached(
+    backend: BackendLike,
+    directory: Path,
+    workspace: Path,
+    image_path: Path,
+    crop: LineCrop,
+    crop_path: Path,
+    *,
+    reuse: bool,
+) -> Transcript:
+    """Return a line crop's transcript, reusing a geometry-matched cache entry when allowed."""
+    stem = _line_stem(image_path, crop)
+    transcript = read_cached(directory, stem) if reuse else None
+    if transcript is None:
+        transcript = backend.transcribe(crop_path)
+        if transcript.ok:
+            cache_transcript(transcript, stem, workspace)
+    else:
+        transcript.backend = backend.model_id
+    return transcript
+
+
+def _summarize_backend_page(
+    backend_id: str,
+    crops: Sequence[tuple[LineCrop, Path]],
+    page_line_map: Mapping[int, Mapping[str, Transcript]],
+    *,
+    is_heavy: bool,
+    lines_escalated: int,
+) -> Transcript:
+    """Collapse one backend's line-crop transcripts on a page into a summary transcript."""
+    lines_total = len(crops)
+    lines_skipped = lines_total - lines_escalated
+    collected = [
+        page_line_map[crop.index][backend_id]
+        for crop, _ in crops
+        if backend_id in page_line_map[crop.index]
+    ]
+    ok_lines = [t for t in collected if t.ok]
+    failed_lines = [t for t in collected if not t.ok]
+    total_seconds = sum(t.seconds for t in collected)
+    merged_lines: list[str] = []
+    merged_tokens: list[Token] = []
+    for crop, _ in crops:
+        t = page_line_map[crop.index].get(backend_id)
+        if t is None or not t.ok:
+            continue
+        line_text = " ".join(t.lines).strip()
+        if line_text:
+            merged_lines.append(line_text)
+            merged_tokens.extend(_reline_tokens(t.tokens, crop.index))
+
+    notes: list[str] = []
+    if is_heavy:
+        if lines_escalated == 0:
+            notes.append(
+                f"crop-cascade: skipped all {plural(lines_total, 'line')} "
+                "(resolved by fast tier)"
+            )
+        else:
+            notes.append(
+                f"crop-cascade: ran on {lines_escalated}/{lines_total} escalated "
+                f"{'line' if lines_total == 1 else 'lines'} "
+                f"(skipped {lines_skipped} easy)"
+            )
+    if failed_lines and not ok_lines:
+        summary_transcript = Transcript.failed(
+            backend_id,
+            failed_lines[0].error or "backend failed",
+            seconds=total_seconds,
+        )
+        summary_transcript.notes.extend(notes)
+        return summary_transcript
+    if failed_lines:
+        notes.append(
+            f"failed on {plural(len(failed_lines), 'line')}: {failed_lines[0].error}"
+        )
+    return Transcript(
+        backend=backend_id,
+        raw="\n".join(merged_lines),
+        lines=merged_lines,
+        tokens=merged_tokens,
+        seconds=total_seconds,
+        notes=notes,
+    )
+
+
 def run_crop_cascade_pages(
     pages: Sequence[tuple[str, Path]],
     backends: Sequence[BackendLike],
@@ -418,71 +513,79 @@ def run_crop_cascade_pages(
         _materialize_page_crops(image_path, workspace) for _, image_path in pages
     ]
 
-    # (page_index, line_index) -> {backend_id: Transcript}
-    line_transcripts: dict[tuple[int, int], dict[str, Transcript]] = {
-        (page_idx, crop.index): {}
-        for page_idx, crops in enumerate(page_crops)
-        for crop, _ in crops
-    }
+    # page_index -> line_index -> {backend_id: Transcript}
+    line_transcripts: list[dict[int, dict[str, Transcript]]] = [
+        {crop.index: {} for crop, _ in crops} for crops in page_crops
+    ]
+    backend_page_transcripts: dict[tuple[int, str], Transcript] = {}
 
     # Stage 1: Fast tier over every segmented line crop, one model at a time.
     for backend in fast_backends:
         directory = cache_dir(workspace, backend.model_id)
         try:
-            for page_idx, (_, image_path) in enumerate(pages):
+            for page_idx, (name, image_path) in enumerate(pages):
                 for crop, crop_path in page_crops[page_idx]:
-                    line_stem = f"{image_path.stem}__line-{crop.index:04d}"
-                    transcript = read_cached(directory, line_stem) if reuse else None
-                    if transcript is None:
-                        transcript = backend.transcribe(crop_path)
-                        if transcript.ok:
-                            cache_transcript(transcript, line_stem, workspace)
-                    else:
-                        transcript.backend = backend.model_id
-                    line_transcripts[(page_idx, crop.index)][backend.model_id] = transcript
+                    line_transcripts[page_idx][crop.index][backend.model_id] = _transcribe_line_cached(
+                        backend, directory, workspace, image_path, crop, crop_path, reuse=reuse
+                    )
+                summary = _summarize_backend_page(
+                    backend.model_id,
+                    page_crops[page_idx],
+                    line_transcripts[page_idx],
+                    is_heavy=False,
+                    lines_escalated=len(page_crops[page_idx]),
+                )
+                backend_page_transcripts[(page_idx, backend.model_id)] = summary
+                if on_transcript is not None:
+                    on_transcript(name, summary)
         finally:
             backend.release()
 
     # Decide which line crops need escalation to the heavy tier.
-    escalated_by_page: list[list[int]] = [[] for _ in pages]
-    escalated_targets: list[tuple[int, LineCrop, Path]] = []
+    escalated_by_page: list[list[tuple[LineCrop, Path]]] = [[] for _ in pages]
     for page_idx, crops in enumerate(page_crops):
         for crop, crop_path in crops:
             fast_results = [
-                line_transcripts[(page_idx, crop.index)][backend_id]
+                line_transcripts[page_idx][crop.index][backend_id]
                 for backend_id in fast_ids
-                if backend_id in line_transcripts[(page_idx, crop.index)]
+                if backend_id in line_transcripts[page_idx][crop.index]
             ]
             if heavy_backends and line_needs_escalation(
                 fast_results, threshold=esc_threshold, families=families
             ):
-                escalated_by_page[page_idx].append(crop.index)
-                escalated_targets.append((page_idx, crop, crop_path))
+                escalated_by_page[page_idx].append((crop, crop_path))
 
     # Stage 2: Heavy tier over ONLY escalated line crops, one model at a time.
-    if escalated_targets:
-        for backend in heavy_backends:
-            directory = cache_dir(workspace, backend.model_id)
-            try:
-                for page_idx, crop, crop_path in escalated_targets:
-                    _, image_path = pages[page_idx]
-                    line_stem = f"{image_path.stem}__line-{crop.index:04d}"
-                    transcript = read_cached(directory, line_stem) if reuse else None
-                    if transcript is None:
-                        transcript = backend.transcribe(crop_path)
-                        if transcript.ok:
-                            cache_transcript(transcript, line_stem, workspace)
-                    else:
-                        transcript.backend = backend.model_id
-                    line_transcripts[(page_idx, crop.index)][backend.model_id] = transcript
-            finally:
+    has_escalated = any(escalated_by_page)
+    for backend in heavy_backends:
+        directory = cache_dir(workspace, backend.model_id)
+        try:
+            for page_idx, (name, image_path) in enumerate(pages):
+                targets = escalated_by_page[page_idx]
+                if has_escalated:
+                    for crop, crop_path in targets:
+                        line_transcripts[page_idx][crop.index][backend.model_id] = _transcribe_line_cached(
+                            backend, directory, workspace, image_path, crop, crop_path, reuse=reuse
+                        )
+                summary = _summarize_backend_page(
+                    backend.model_id,
+                    page_crops[page_idx],
+                    line_transcripts[page_idx],
+                    is_heavy=True,
+                    lines_escalated=len(targets),
+                )
+                backend_page_transcripts[(page_idx, backend.model_id)] = summary
+                if on_transcript is not None:
+                    on_transcript(name, summary)
+        finally:
+            if has_escalated:
                 backend.release()
 
     # Assemble per-page ballots, exact line-band bounding boxes, and summaries.
     results: list[PageResult] = []
     for page_idx, (name, image_path) in enumerate(pages):
         crops = page_crops[page_idx]
-        escalated_indices = escalated_by_page[page_idx]
+        escalated_indices = [crop.index for crop, _ in escalated_by_page[page_idx]]
         lines_total = len(crops)
         lines_escalated = len(escalated_indices)
         lines_skipped = lines_total - lines_escalated
@@ -496,65 +599,9 @@ def run_crop_cascade_pages(
             heavy_calls_made=lines_escalated * len(heavy_ids),
             heavy_calls_saved=lines_skipped * len(heavy_ids),
         )
-
-        # Build per-backend page summaries for timings, notes, and callbacks.
-        page_transcripts: list[Transcript] = []
-        for backend_id in ordered_ids:
-            collected = [
-                line_transcripts[(page_idx, crop.index)][backend_id]
-                for crop, _ in crops
-                if backend_id in line_transcripts[(page_idx, crop.index)]
-            ]
-            ok_lines = [t for t in collected if t.ok]
-            failed_lines = [t for t in collected if not t.ok]
-            total_seconds = sum(t.seconds for t in collected)
-            merged_lines: list[str] = []
-            merged_tokens: list[Token] = []
-            for crop, _ in crops:
-                t = line_transcripts[(page_idx, crop.index)].get(backend_id)
-                if t is None or not t.ok:
-                    continue
-                line_text = " ".join(t.lines).strip()
-                if line_text:
-                    merged_lines.append(line_text)
-                    merged_tokens.extend(_reline_tokens(t.tokens, crop.index))
-
-            notes: list[str] = []
-            if backend_id in heavy_ids:
-                if lines_escalated == 0:
-                    notes.append(
-                        f"crop-cascade: skipped all {plural(lines_total, 'line')} "
-                        "(resolved by fast tier)"
-                    )
-                else:
-                    notes.append(
-                        f"crop-cascade: ran on {lines_escalated}/{lines_total} escalated "
-                        f"{'line' if lines_total == 1 else 'lines'} "
-                        f"(skipped {lines_skipped} easy)"
-                    )
-            if failed_lines and not ok_lines:
-                summary_transcript = Transcript.failed(
-                    backend_id,
-                    failed_lines[0].error or "backend failed",
-                    seconds=total_seconds,
-                )
-                summary_transcript.notes.extend(notes)
-            else:
-                if failed_lines:
-                    notes.append(
-                        f"failed on {plural(len(failed_lines), 'line')}: {failed_lines[0].error}"
-                    )
-                summary_transcript = Transcript(
-                    backend=backend_id,
-                    raw="\n".join(merged_lines),
-                    lines=merged_lines,
-                    tokens=merged_tokens,
-                    seconds=total_seconds,
-                    notes=notes,
-                )
-            page_transcripts.append(summary_transcript)
-            if on_transcript is not None:
-                on_transcript(name, summary_transcript)
+        page_transcripts = [
+            backend_page_transcripts[(page_idx, backend_id)] for backend_id in ordered_ids
+        ]
 
         if not crops:
             results.append(
@@ -575,7 +622,7 @@ def run_crop_cascade_pages(
         participating: set[str] = set()
         page_dropped: dict[str, str] = {}
         for crop, _ in crops:
-            line_map = line_transcripts[(page_idx, crop.index)]
+            line_map = line_transcripts[page_idx][crop.index]
             ordered_line = [
                 line_map[backend_id]
                 for backend_id in ordered_ids
@@ -795,13 +842,28 @@ def write_page(result: PageResult, out_root: Path, siblings: Sequence[str] = ())
 
 
 def cache_transcript(transcript: Transcript, stem: str, workspace: Path) -> None:
-    """Store one transcript so a later run can re-vote the page without a GPU."""
+    """Store one transcript atomically so an interrupted run never leaves truncated JSON."""
     directory = cache_dir(workspace, transcript.backend)
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / f"{stem}.json").write_text(
-        json.dumps(transcript.to_dict(), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    target = directory / f"{stem}.json"
+    payload = json.dumps(transcript.to_dict(), ensure_ascii=False, indent=2) + "\n"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=directory,
+            prefix=f".{stem}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(payload)
+        os.replace(tmp_path, target)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def write_folder_index(out_root: Path, results: Sequence[PageResult]) -> Path:

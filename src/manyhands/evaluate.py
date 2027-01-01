@@ -295,9 +295,13 @@ def score_page(page: str, ballot: Ballot, truth: GroundTruth) -> PageScore:
             if missing > 0:
                 # Characters the consensus dropped are charged to the slot either side of
                 # the hole, since that is the word a reviewer would have to look at.
-                neighbours = [p for p in (i1 - 1, i1) if 0 <= p < len(hypothesis)]
+                candidates = (i1 - 1, i1, i2 - 1) if tag == "replace" else (i1 - 1, i1)
+                neighbours = [p for p in candidates if 0 <= p < len(hypothesis)]
+                gap_positions = {i1 - 1, i1, i1 + 1}
+                if tag == "replace":
+                    gap_positions.update((i2 - 1, i2))
                 seen = any(flagged_chars[p] for p in neighbours) or bool(
-                    flagged_gaps & {i1 - 1, i1, i1 + 1}
+                    flagged_gaps & gap_positions
                 )
                 error_chars += missing
                 captured += missing if seen else 0

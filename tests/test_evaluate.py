@@ -262,3 +262,37 @@ def test_ground_truth_that_names_nothing_raises_no_warning():
 
     assert mismatched_image(DATA / "pages" / "journal-p001.jpg", truth) is None
 
+
+def test_replace_hunk_missing_chars_attributed_to_end_neighbour():
+    """When only the trailing word of a replace hunk is flagged, missing chars are still captured."""
+    truth = GroundTruth(lines=["alpha XXXXXXXXXX omega"], image=None, schema="alto")
+    ballot = Ballot(
+        slots=[
+            Slot(index=0, consensus="alpha", agreement=1.0, votes={"alpha": 2}, readings={}, line=0),
+            Slot(index=1, consensus="yy", agreement=1.0, votes={"yy": 2}, readings={}, line=0),
+            Slot(index=2, consensus="zz", agreement=0.5, votes={"zz": 1, "zq": 1}, readings={}, line=0),
+            Slot(index=3, consensus="omega", agreement=1.0, votes={"omega": 2}, readings={}, line=0),
+        ]
+    )
+    score = score_page("p.jpg", ballot, truth)
+
+    # SequenceMatcher emits replace ('yy zz' -> 'XXXXXXXXXX'), so i1 points into unflagged 'yy'
+    # while i2 - 1 points into flagged 'zz'.
+    assert score.error_chars == 10
+    assert score.captured_chars == 7
+
+
+def test_replace_hunk_missing_chars_attributed_to_end_flagged_gap():
+    truth = GroundTruth(lines=["alpha XXXXXXXXXX"], image=None, schema="alto")
+    ballot = Ballot(
+        slots=[
+            Slot(index=0, consensus="alpha", agreement=1.0, votes={"alpha": 2}, readings={}, line=0),
+            Slot(index=1, consensus="yy", agreement=1.0, votes={"yy": 2}, readings={}, line=0),
+            Slot(index=2, consensus="", agreement=0.5, votes={"": 1, "x": 1}, readings={}, line=0),
+        ]
+    )
+    score = score_page("p.jpg", ballot, truth)
+
+    assert score.error_chars == 10
+    assert score.captured_chars == 8
+
