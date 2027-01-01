@@ -124,7 +124,7 @@
   </div>
   <div class="legend">
     {% if calibrated %}
-    <span class="w red">high uncertainty (eff &lt; 0.5)</span>
+    <span class="w red">high uncertainty (confidence &lt; 0.5)</span>
     <span class="w amber">medium (0.5 to 0.8)</span>
     <span class="w pale">low (above 0.8)</span>
     <span>unanimous but uncertain tokens are flagged too</span>
@@ -471,7 +471,14 @@
   }
 
   Object.keys(reviews).forEach(function (id) {
-    if (slots[id] && nodeBySlot[id]) {
+    const item = reviews[id];
+    if (
+      slots[id] &&
+      nodeBySlot[id] &&
+      item &&
+      typeof item === 'object' &&
+      typeof item.reading === 'string'
+    ) {
       renderSlotNode(id, nodeBySlot[id]);
     } else {
       delete reviews[id];

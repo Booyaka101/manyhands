@@ -272,7 +272,7 @@ def _vote_column(
     if slot_in_question:
         key = variant_key(counts)
         human = accepted.get(key)
-        if human is None and NULL_VARIANT_TOKEN in key.split("|"):
+        if human is None and counts.get(NULL_READING) and NULL_VARIANT_TOKEN in key.split("|"):
             legacy_key = "|".join(part for part in key.split("|") if part != NULL_VARIANT_TOKEN)
             human = accepted.get(legacy_key)
     if human is not None:
