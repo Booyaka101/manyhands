@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+Booyaka v3 design system for `index.html` and `report.html` with paired light/dark themes, filtering, search, and keyboard shortcuts.
+
+- Replaced legacy warm-paper styling in `index.html` and `report.html` with Pure Paper Light and Crisp Obsidian Dark tokens, Signal Terracotta accents, a sticky 46px top bar, and hairline metric ledgers with zero CDN dependencies.
+- Added theme persistence under `localStorage["booyaka:theme"]` (defaulting to `prefers-color-scheme`), same-origin `postMessage` theme sync, and `?embed=1` chrome hiding.
+- Added run-index filtering (`All`, `High rate`, `Dropped`, `Low rate`), `/` search input with `aria-label`, proportional flag-rate bars, status left accent borders, and `?` shortcuts popover.
+- Added report highlight band filtering (`All`, `Red`, `Amber`, `Pale`), Prev/Next buttons, proportional band telemetry bar, `/` word find input, `?` shortcuts popover, and fixed `step()` wrap when stepping backward while a word outside the active band filter is selected.
+
 ## 1.2.0
 
 Interactive in-report proofreading, calibrated uncertainty and cascade UI, and cache, progress, glossary, and evaluation fixes.

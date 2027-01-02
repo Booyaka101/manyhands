@@ -4,139 +4,1038 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>manyhands · {{ page }}</title>
+<script>
+(function () {
+  try {
+    if (new URLSearchParams(window.location.search).get('embed') === '1') {
+      document.documentElement.dataset.embed = '1';
+    }
+    var saved = window.localStorage.getItem('booyaka:theme');
+    if (saved === 'dark' || saved === 'light') {
+      document.documentElement.dataset.theme = saved;
+    }
+  } catch (_) {}
+})();
+</script>
 <style>
   :root {
-    --ink: #1b1b1b; --paper: #fbfaf7; --rule: #ddd8cc;
-    --red: #f3b6b0; --amber: #f6ddac; --pale: #e4e9d8;
-    --red-edge: #b4453a; --amber-edge: #b1801d; --pale-edge: #7d8b5e;
+    color-scheme: light;
+
+    /* Booyaka v3 - Pure Paper Light */
+    --bg: #f8f8f9;
+    --surface: #ffffff;
+    --surface-2: #ffffff;
+    --surface-subtle: #f1f1f3;
+    --surface-hover: #e8e8ec;
+    --border: rgba(15, 15, 20, 0.08);
+    --border-strong: rgba(15, 15, 20, 0.16);
+    --ink: #111113;
+    --ink-2: #52525b;
+    --ink-3: #71717a;
+
+    /* Brand Accent - Signal Terracotta */
+    --accent: #d94e2a;
+    --accent-hover: #c2411f;
+    --accent-soft: rgba(217, 78, 42, 0.10);
+    --accent-ink: #9f3216;
+    --on-accent: #ffffff;
+
+    /* Translucent Semantic Tokens (Light) */
+    --forest: #15803d;
+    --forest-soft: rgba(21, 128, 61, 0.10);
+    --forest-ink: #14532d;
+
+    --ochre: #b45309;
+    --ochre-soft: rgba(180, 83, 9, 0.11);
+    --ochre-ink: #78350f;
+
+    --crimson: #dc2626;
+    --crimson-soft: rgba(220, 38, 38, 0.10);
+    --crimson-ink: #991b1b;
+
+    --steel: #0369a1;
+    --steel-soft: rgba(3, 105, 161, 0.10);
+    --steel-ink: #0c4a6e;
+
+    /* OCR Uncertainty / Agreement Bands (derived from v3 semantics) */
+    --red: rgba(220, 38, 38, 0.14);
+    --amber: rgba(180, 83, 9, 0.15);
+    --pale: rgba(3, 105, 161, 0.12);
+    --red-edge: var(--crimson);
+    --amber-edge: var(--ochre);
+    --pale-edge: var(--steel);
+
+    /* Elevation & Geometry */
+    --shadow-sm: 0 1px 2px rgba(15, 15, 20, 0.05);
+    --shadow-md: 0 10px 28px rgba(15, 15, 20, 0.10);
+    --radius-sm: 6px;
+    --radius: 10px;
+    --topbar-h: 46px;
+    --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-prose: ui-serif, Georgia, "Iowan Old Style", Cambria, serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    accent-color: var(--accent);
   }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+
+      /* Booyaka v3 - Crisp Obsidian Dark */
+      --bg: #0c0c0d;
+      --surface: #131315;
+      --surface-2: #1a1a1d;
+      --surface-subtle: #1f1f23;
+      --surface-hover: #27272c;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --ink: #f4f4f6;
+      --ink-2: #a1a1aa;
+      --ink-3: #7c7c86;
+
+      --accent: #f06a43;
+      --accent-hover: #f5805d;
+      --accent-soft: rgba(240, 106, 67, 0.14);
+      --accent-ink: #ffb39b;
+      --on-accent: #0c0c0d;
+
+      --forest: #34d399;
+      --forest-soft: rgba(52, 211, 153, 0.13);
+      --forest-ink: #a7f3d0;
+
+      --ochre: #fbbf24;
+      --ochre-soft: rgba(251, 191, 36, 0.14);
+      --ochre-ink: #fde68a;
+
+      --crimson: #f87171;
+      --crimson-soft: rgba(248, 113, 113, 0.14);
+      --crimson-ink: #fecaca;
+
+      --steel: #60a5fa;
+      --steel-soft: rgba(96, 165, 250, 0.14);
+      --steel-ink: #bfdbfe;
+
+      --red: rgba(248, 113, 113, 0.22);
+      --amber: rgba(251, 191, 36, 0.20);
+      --pale: rgba(96, 165, 250, 0.18);
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+      --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.50);
+    }
+  }
+
+  html[data-theme="dark"] {
+    color-scheme: dark;
+
+    --bg: #0c0c0d;
+    --surface: #131315;
+    --surface-2: #1a1a1d;
+    --surface-subtle: #1f1f23;
+    --surface-hover: #27272c;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.15);
+    --ink: #f4f4f6;
+    --ink-2: #a1a1aa;
+    --ink-3: #7c7c86;
+
+    --accent: #f06a43;
+    --accent-hover: #f5805d;
+    --accent-soft: rgba(240, 106, 67, 0.14);
+    --accent-ink: #ffb39b;
+    --on-accent: #0c0c0d;
+
+    --forest: #34d399;
+    --forest-soft: rgba(52, 211, 153, 0.13);
+    --forest-ink: #a7f3d0;
+
+    --ochre: #fbbf24;
+    --ochre-soft: rgba(251, 191, 36, 0.14);
+    --ochre-ink: #fde68a;
+
+    --crimson: #f87171;
+    --crimson-soft: rgba(248, 113, 113, 0.14);
+    --crimson-ink: #fecaca;
+
+    --steel: #60a5fa;
+    --steel-soft: rgba(96, 165, 250, 0.14);
+    --steel-ink: #bfdbfe;
+
+    --red: rgba(248, 113, 113, 0.22);
+    --amber: rgba(251, 191, 36, 0.20);
+    --pale: rgba(96, 165, 250, 0.18);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.50);
+  }
+
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--paper); color: var(--ink);
-         font: 16px/1.6 Georgia, "Iowan Old Style", serif; }
-  header, main, footer { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
-  header { padding-top: 28px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  .sub { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #665f52; }
-  .chip { display: inline-block; margin-top: 10px; padding: 3px 9px; border-radius: 3px;
-          border: 1px solid #d7d0c1; background: #f3efe6; color: #4e473b;
-          font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
-  .stats { display: flex; flex-wrap: wrap; gap: 18px; margin: 18px 0 6px;
-           font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; }
-  .stats b { font-size: 20px; display: block; font-weight: 600; }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0 22px;
-            font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
-  .legend span { padding: 2px 8px; border-radius: 3px; }
-  .legend .keys { color: #665f52; padding-left: 0; }
-  .nav { display: flex; gap: 16px; margin-bottom: 14px;
-         font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
-  .nav a { color: #665f52; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
-  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
-  .text { background: #fff; border: 1px solid var(--rule); border-radius: 4px; padding: 22px 24px; }
-  .ln { display: block; padding: 1px 0; }
-  .ln::before { content: attr(data-n); display: inline-block; width: 3em; margin-right: 10px;
-                text-align: right; color: #b4ad9d;
-                font: 11px/1.6 ui-monospace, Menlo, Consolas, monospace; }
-  .w { border-radius: 3px; padding: 0 1px; }
-  .w.red { background: var(--red); box-shadow: inset 0 -2px 0 var(--red-edge); cursor: pointer; }
-  .w.amber { background: var(--amber); box-shadow: inset 0 -2px 0 var(--amber-edge); cursor: pointer; }
-  .w.pale { background: var(--pale); box-shadow: inset 0 -2px 0 var(--pale-edge); cursor: pointer; }
-  .w.sel { outline: 2px solid #1b1b1b; outline-offset: 1px; }
-  .w.empty { color: #a49c8c; }
-  .w.confirmed::after { content: "✓"; font-size: 10px; vertical-align: super; color: #4c6b32; }
-  .w.reviewed { background: #e3efe0; box-shadow: inset 0 -2px 0 #3f6a34; }
-  .w.reviewed::after { content: " reviewed"; font: 10px/1 ui-monospace, Menlo, Consolas, monospace;
-                       vertical-align: super; color: #3f6a34; }
-  :where(.w[data-slot], button, input):focus-visible { outline: 2px solid #1b1b1b; outline-offset: 2px; }
-  aside { position: sticky; top: 18px; background: #fff; border: 1px solid var(--rule);
-          border-radius: 4px; padding: 18px; }
-  aside h2 { font-size: 14px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .08em;
-             font-family: ui-monospace, Menlo, Consolas, monospace; color: #665f52; }
-  #panel-title { text-transform: none; letter-spacing: 0; color: var(--ink);
-                 font: 17px/1.4 Georgia, serif; }
-  #panel-title .meta { font: 11px/1.6 ui-monospace, Menlo, Consolas, monospace; color: #665f52;
-                       display: block; text-transform: uppercase; letter-spacing: .08em; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 13.5px/1.45 var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  .hidden { display: none !important; }
+  :where(.w[data-slot], button, input, a):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Sticky 46px Top Instrument Bar */
+  .radar-bar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar {
+    height: var(--topbar-h);
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .brand-mark {
+    display: block;
+    width: 16px;
+    height: 16px;
+    color: var(--ink);
+    flex-shrink: 0;
+  }
+  .brand-name {
+    font-size: 14.5px;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .brand-sep {
+    color: var(--border-strong);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .brand-sub {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .brand-ver {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    color: var(--ink-3);
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    white-space: nowrap;
+  }
+  .topbar-nav {
+    display: flex;
+    align-items: stretch;
+    height: var(--topbar-h);
+    gap: 2px;
+  }
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 12px;
+    height: 100%;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color 0.12s ease, background 0.12s ease;
+  }
+  .nav-link:hover {
+    color: var(--ink);
+    background: var(--surface-subtle);
+  }
+  .nav-link.nav-index {
+    color: var(--ink);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .telemetry-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    overflow: hidden;
+  }
+  .telem-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 9px;
+    height: 100%;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .telem-seg + .telem-seg { border-left: 1px solid var(--border); }
+  .telem-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--forest);
+    flex-shrink: 0;
+  }
+  .telem-ok { color: var(--forest-ink); }
+  .telem-info { color: var(--steel-ink); }
+  .telem-info .telem-dot { background: var(--steel); }
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+  }
+  .icon-btn:hover {
+    color: var(--ink);
+    border-color: var(--border-strong);
+    background: var(--surface-subtle);
+  }
+
+  /* Page Hero & Hairline Metric Ledger */
+  header.page-hero {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .hero-inner, main, footer {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+  .hero-top {
+    padding: 18px 0 14px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .hero-title-group { min-width: 0; }
+  h1 {
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    margin: 0 0 4px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  .sub {
+    font: 12px/1.5 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-2);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    border-left: 2px solid var(--steel);
+    background: var(--steel-soft);
+    color: var(--steel-ink);
+    font: 11.5px/1.4 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Inline Hairline Metric Ledger */
+  .stats {
+    display: flex;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    border-top: 1px solid var(--border);
+    font: 11px/1.3 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .stats > div {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 10px 20px;
+    white-space: nowrap;
+  }
+  .stats > div:first-child { padding-left: 0; }
+  .stats > div + div { border-left: 1px solid var(--border); }
+  .stats b {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--ink);
+    letter-spacing: 0;
+    line-height: 1.2;
+  }
+  .stats b.stat-red { color: var(--crimson); }
+  .stats b.stat-amber { color: var(--ochre); }
+  .stats b.stat-pale { color: var(--steel); }
+  .stats b.stat-forest { color: var(--forest); }
+
+  /* Proportional Band Telemetry Bar */
+  .band-meter {
+    display: flex;
+    height: 3px;
+    width: 100%;
+    background: var(--surface-subtle);
+    overflow: hidden;
+  }
+  .band-meter .seg-red { background: var(--crimson); }
+  .band-meter .seg-amber { background: var(--ochre); }
+  .band-meter .seg-pale { background: var(--steel); }
+  .band-meter .seg-ok { background: var(--forest); opacity: 0.32; }
+
+  /* Legend Strip */
+  .legend-wrap {
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .legend {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 9px 0;
+    font: 11.5px/1.4 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-2);
+  }
+  .legend span {
+    padding: 2px 8px;
+    border-radius: 4px;
+    color: var(--ink-2);
+  }
+  .legend .w { color: var(--ink); }
+  .legend .keys {
+    margin-left: auto;
+    color: var(--ink-3);
+    padding: 0;
+  }
+
+  /* Main Workspace */
+  main { padding-top: 20px; }
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+  }
+  .card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+  }
+  .text-card { overflow: hidden; }
+  .text-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 9px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .sec-title {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .toolbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .seg-bar {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-opt {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg-opt:hover { color: var(--ink); }
+  .seg-opt.active {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
+  .search-input {
+    width: 170px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--ink);
+    border-radius: var(--radius-sm);
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .search-input::placeholder { color: var(--ink-3); }
+  .search-input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+    border-color: var(--accent);
+  }
+  .step-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink-2);
+    border-radius: var(--radius-sm);
+    padding: 3px 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .step-btn:hover {
+    color: var(--ink);
+    border-color: var(--border-strong);
+    background: var(--surface-subtle);
+  }
+
+  /* Reading Pane (Prose Serif strictly inside transcript) */
+  .text {
+    padding: 20px 24px 24px;
+    font: 16px/1.75 var(--font-prose);
+    color: var(--ink);
+  }
+  .ln {
+    display: block;
+    padding: 1px 0;
+  }
+  .ln::before {
+    content: attr(data-n);
+    display: inline-block;
+    width: 3em;
+    margin-right: 12px;
+    text-align: right;
+    color: var(--ink-3);
+    font: 11px/1.6 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+  .w {
+    border-radius: 3px;
+    padding: 0 2px;
+    transition: opacity 0.12s ease, box-shadow 0.12s ease;
+  }
+  .w.red {
+    background: var(--red);
+    box-shadow: inset 0 -2px 0 var(--red-edge);
+    cursor: pointer;
+  }
+  .w.amber {
+    background: var(--amber);
+    box-shadow: inset 0 -2px 0 var(--amber-edge);
+    cursor: pointer;
+  }
+  .w.pale {
+    background: var(--pale);
+    box-shadow: inset 0 -2px 0 var(--pale-edge);
+    cursor: pointer;
+  }
+  .w.sel {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .w.dimmed { opacity: 0.25; }
+  .w.match-hit {
+    outline: 1.5px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .w.empty { color: var(--ink-3); }
+  .w.confirmed::after {
+    content: "✓";
+    font-size: 10px;
+    vertical-align: super;
+    color: var(--forest);
+    margin-left: 1px;
+  }
+  .w.reviewed {
+    background: var(--forest-soft);
+    box-shadow: inset 0 -2px 0 var(--forest);
+  }
+  .w.reviewed::after {
+    content: " reviewed";
+    font: 10px/1 var(--font-mono);
+    vertical-align: super;
+    color: var(--forest-ink);
+  }
+
+  /* Sticky Inspector Panel */
+  aside {
+    position: sticky;
+    top: 62px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+    padding: 0;
+  }
+  .inspector-head {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  aside h2 {
+    margin: 0;
+    font: 600 10.5px/1.4 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-3);
+  }
+  #panel-title {
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--ink);
+    font: 600 17px/1.35 var(--font-prose);
+  }
+  #panel-title .meta {
+    margin-top: 4px;
+    font: 11px/1.5 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+    display: block;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .inspector-body { padding: 14px 16px; }
+  #panel-empty {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+
   /* The crop is shown at its own pixel size and scrolled to the word: squeezing a
-     1800px line into a 340px panel makes the handwriting unreadable. */
-  #crop-wrap { position: relative; overflow: auto; border: 1px solid var(--rule);
-               border-radius: 3px; background: #f2efe8; margin-bottom: 14px; max-height: 240px; }
+     1800px line into a 360px panel makes the handwriting unreadable. */
+  #crop-wrap {
+    position: relative;
+    overflow: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    margin-bottom: 14px;
+    max-height: 240px;
+  }
   #crop-wrap img { display: block; max-width: none; }
-  #crop-box { position: absolute; border: 2px solid var(--red-edge);
-              background: rgba(180, 69, 58, .14); pointer-events: none; }
-  table { width: 100%; border-collapse: collapse;
-          font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
-  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eee8dc; vertical-align: top; }
-  th { color: #665f52; font-weight: 600; }
-  td.reading { font: 15px/1.4 Georgia, serif; }
-  td.none { color: #b4ad9d; font-style: italic; }
+  #crop-box {
+    position: absolute;
+    border: 2px solid var(--accent);
+    background: var(--accent-soft);
+    pointer-events: none;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font: 12px/1.45 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  thead th {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  tbody tr {
+    border-left: 3px solid var(--border);
+  }
+  tbody tr.win { border-left-color: var(--forest); }
+  td.reading {
+    font: 15px/1.4 var(--font-prose);
+    color: var(--ink);
+  }
+  td.none { color: var(--ink-3); font-style: italic; }
   tr.win td.reading { font-weight: 700; }
-  .reading-btn { appearance: none; border: 0; background: transparent; color: inherit;
-                 font: inherit; text-align: left; padding: 2px 6px; min-height: 28px;
-                 width: 100%; border-radius: 3px; cursor: pointer; }
-  .reading-btn:hover { background: #f3efe6; }
-  .reading-btn.accepted { background: #e3efe0; color: #24451c; box-shadow: inset 0 0 0 1px #3f6a34; }
-  .custom-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
-  .custom-form label { width: 100%; font: 11px/1.3 ui-monospace, Menlo, Consolas, monospace;
-                       color: #665f52; text-transform: uppercase; letter-spacing: .06em; }
-  .custom-form input { flex: 1 1 160px; min-width: 0; min-height: 32px; padding: 4px 8px;
-                       border: 1px solid #c9c1b2; border-radius: 3px;
-                       font: 14px/1.4 Georgia, serif; color: var(--ink); background: #fff; }
-  .btn { appearance: none; min-height: 32px; padding: 5px 10px; border: 1px solid #c9c1b2;
-         border-radius: 3px; background: #f6f3ec; color: var(--ink); cursor: pointer;
-         font: 12px/1.3 ui-monospace, Menlo, Consolas, monospace; }
-  .btn:hover { background: #ebe5d8; }
-  .btn.primary { background: #1b1b1b; border-color: #1b1b1b; color: #fbfaf7; }
-  .btn.primary:hover { background: #33312c; }
-  .review-actions { margin-top: 14px; padding-top: 12px; border-top: 1px solid #eee8dc;
-                    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  #review-count { width: 100%; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #665f52; }
-  footer { margin: 36px 0 60px; font-size: 13px; color: #5a5346; }
-  footer h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em;
-              font-family: ui-monospace, Menlo, Consolas, monospace; }
-  footer ul { padding-left: 18px; }
-  .warn { border-left: 3px solid var(--amber-edge); padding: 8px 12px; background: #fdf6e4;
-          margin: 10px 0; }
-  .blank { border-left: 3px solid var(--pale-edge); padding: 12px 14px; background: #f2f5ea; }
+
+  .reading-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    padding: 3px 7px;
+    min-height: 28px;
+    width: 100%;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.1s ease;
+  }
+  .reading-btn:hover { background: var(--surface-subtle); }
+  .reading-btn.accepted {
+    background: var(--forest-soft);
+    color: var(--forest-ink);
+    box-shadow: inset 0 0 0 1px var(--forest);
+  }
+
+  .custom-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+    align-items: center;
+  }
+  .custom-form label {
+    width: 100%;
+    font: 700 10px/1.3 var(--font-mono);
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  .custom-form input {
+    flex: 1 1 160px;
+    min-width: 0;
+    min-height: 32px;
+    padding: 5px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    font: 14px/1.4 var(--font-prose);
+    color: var(--ink);
+    background: var(--bg);
+  }
+  .btn {
+    appearance: none;
+    min-height: 32px;
+    padding: 5px 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+    font: 600 11.5px/1.3 var(--font-ui);
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  .btn:hover {
+    background: var(--surface-subtle);
+    border-color: var(--ink-3);
+  }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .btn.primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+  .review-actions {
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  #review-count {
+    width: 100%;
+    font: 600 11px/1.4 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+  }
+
+  /* Alerts & Footer */
+  .warn {
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--ochre);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    background: var(--ochre-soft);
+    color: var(--ochre-ink);
+    margin: 10px 0;
+    font-size: 12.5px;
+  }
+  .blank {
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--steel);
+    border-radius: var(--radius-sm);
+    padding: 14px 16px;
+    background: var(--steel-soft);
+    color: var(--steel-ink);
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .blank code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+
+  footer {
+    margin: 32px auto 60px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .footer-panel {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    box-shadow: var(--shadow-sm);
+    padding: 18px 20px;
+    margin-bottom: 14px;
+  }
+  footer h2 {
+    margin: 18px 0 8px;
+    font: 700 10.5px/1.4 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--ink-3);
+  }
+  footer h2:first-child { margin-top: 0; }
+  footer ul {
+    margin: 0 0 6px;
+    padding-left: 18px;
+    line-height: 1.6;
+  }
+  .timings-list {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .footer-credit {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+
+  /* Shortcuts Popover */
+  .shortcuts-popover {
+    position: fixed;
+    right: 16px;
+    top: 56px;
+    width: 296px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-md);
+    padding: 12px 14px;
+    z-index: 55;
+  }
+  .shortcuts-popover h2 {
+    margin: 0 0 8px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .shortcut-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 0;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  kbd {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-subtle);
+    color: var(--ink);
+  }
+
+  /* Embed Mode (?embed=1) */
+  html[data-embed="1"] [data-hide-embed] { display: none !important; }
+
+  @media (max-width: 760px) {
+    .topbar { grid-template-columns: 1fr auto; height: auto; padding: 8px 12px 0; }
+    .topbar-nav { grid-column: 1 / -1; order: 3; height: 38px; margin-top: 6px; border-top: 1px solid var(--border); overflow-x: auto; }
+    .telemetry-pill { display: none; }
+    .hero-inner, main, footer { padding-left: 14px; padding-right: 14px; }
+    .legend .keys { margin-left: 0; }
+    .search-input { width: 100%; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <nav class="nav">
-    {% if previous %}<a href="../{{ previous }}/report.html">&larr; {{ previous }}</a>{% endif %}
-    <a href="../index.html">all pages</a>
-    {% if following %}<a href="../{{ following }}/report.html">{{ following }} &rarr;</a>{% endif %}
-  </nav>
-  <h1>{{ page }}</h1>
-  <div class="sub">{{ summary.voters }} backend{{ "" if summary.voters == 1 else "s" }} voted &middot;
-    {{ backends|join(" · ") }}</div>
-  {% if cascade %}
-  <div class="chip">crop-cascade &middot; {{ cascade.lines_escalated }}/{{ cascade.lines_total }}
-    lines escalated &middot; {{ cascade.heavy_calls_saved }}
-    heavy call{{ "" if cascade.heavy_calls_saved == 1 else "s" }} saved</div>
-  {% endif %}
-  <div class="stats">
-    <div><b>{{ summary.total }}</b>slots</div>
-    <div><b>{{ summary.flagged }}</b>{{ "flagged" if calibrated else "disagreed" }}</div>
-    <div><b>{{ "%.1f"|format(summary.flag_rate * 100) }}%</b>flag rate</div>
-    <div><b>{{ summary.bands.red }}</b>red</div>
-    <div><b>{{ summary.bands.amber }}</b>amber</div>
-    <div><b>{{ summary.bands.pale }}</b>pale</div>
+<div class="radar-bar">
+  <div class="topbar">
+    <div class="topbar-left" data-hide-embed>
+      <svg class="brand-mark" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="0.75" y="0.75" width="14.5" height="14.5" rx="2" stroke="currentColor" stroke-width="1.25"/>
+        <rect x="3" y="3" width="5.5" height="5.5" rx="0.75" fill="var(--accent)"/>
+        <line x1="10.25" y1="3.5" x2="13" y2="3.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="square"/>
+        <line x1="10.25" y1="6.5" x2="13" y2="6.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="square"/>
+        <line x1="3" y1="11.5" x2="13" y2="11.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="square"/>
+      </svg>
+      <span class="brand-name">manyhands</span>
+      <span class="brand-sep" aria-hidden="true">/</span>
+      <span class="brand-sub">REPORT</span>
+      <span class="brand-ver">v{{ version }}</span>
+    </div>
+
+    <nav class="topbar-nav" aria-label="Page navigation">
+      {% if previous %}<a class="nav-link" href="../{{ previous }}/report.html">&larr; {{ previous }}</a>{% endif %}
+      <a class="nav-link nav-index" href="../index.html">all pages</a>
+      {% if following %}<a class="nav-link" href="../{{ following }}/report.html">{{ following }} &rarr;</a>{% endif %}
+    </nav>
+
+    <div class="topbar-right">
+      <div class="telemetry-pill" title="Ensemble mode">
+        <span class="telem-seg {{ 'telem-info' if calibrated else 'telem-ok' }}"><span class="telem-dot"></span>{{ "CALIBRATED" if calibrated else "CONSENSUS" }}</span>
+        <span class="telem-seg">{{ summary.voters }} VOTER{{ "" if summary.voters == 1 else "S" }}</span>
+      </div>
+      <button type="button" class="icon-btn" id="shortcuts-toggle" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+      <button type="button" class="icon-btn" id="theme-toggle" data-hide-embed aria-label="Switch light/dark theme" title="Switch light/dark theme">
+        <svg id="icon-sun" class="hidden" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35"/>
+          <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M12.4 3.6l-1.05 1.05M4.65 11.35L3.6 12.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+        </svg>
+        <svg id="icon-moon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M12.75 9.9A5.25 5.25 0 0 1 6.1 3.25a5.5 5.5 0 1 0 6.65 6.65z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
   </div>
-  <div class="legend">
-    {% if calibrated %}
-    <span class="w red">high uncertainty (confidence &lt; 0.5)</span>
-    <span class="w amber">medium (0.5 to 0.8)</span>
-    <span class="w pale">low (above 0.8)</span>
-    <span>unanimous but uncertain tokens are flagged too</span>
-    <span>unmarked = agreed and confident</span>
-    {% else %}
-    <span class="w red">agreement &lt; 0.5</span>
-    <span class="w amber">0.5 to 0.8</span>
-    <span class="w pale">above 0.8, below 1.0</span>
-    <span>unmarked = every backend agreed</span>
-    {% endif %}
-    {% if summary.confirmed %}<span class="w confirmed">you confirmed this reading</span>{% endif %}
-    <span class="keys">{{ "n / p step through flagged words" if calibrated else "n / p step through the disagreements" }}</span>
+</div>
+
+<header class="page-hero">
+  <div class="hero-inner">
+    <div class="hero-top">
+      <div class="hero-title-group">
+        <h1>{{ page }}</h1>
+        <div class="sub">{{ summary.voters }} backend{{ "" if summary.voters == 1 else "s" }} voted &middot; {{ backends|join(" · ") }}</div>
+      </div>
+      {% if cascade %}
+      <div class="chip">crop-cascade &middot; {{ cascade.lines_escalated }}/{{ cascade.lines_total }} lines escalated &middot; {{ cascade.heavy_calls_saved }} heavy call{{ "" if cascade.heavy_calls_saved == 1 else "s" }} saved</div>
+      {% endif %}
+    </div>
+
+    <div class="stats" aria-label="Page summary metrics">
+      <div><b>{{ summary.total }}</b>slots</div>
+      <div><b>{{ summary.flagged }}</b>{{ "flagged" if calibrated else "disagreed" }}</div>
+      <div><b>{{ "%.1f"|format(summary.flag_rate * 100) }}%</b>flag rate</div>
+      <div><b class="stat-red">{{ summary.bands.red }}</b>red</div>
+      <div><b class="stat-amber">{{ summary.bands.amber }}</b>amber</div>
+      <div><b class="stat-pale">{{ summary.bands.pale }}</b>pale</div>
+      {% if summary.confirmed %}
+      <div><b class="stat-forest">{{ summary.confirmed }}</b>confirmed</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if summary.total > 0 %}
+  {% set ok_count = summary.total - summary.flagged %}
+  <div class="band-meter" aria-hidden="true">
+    {% if summary.bands.red %}<span class="seg-red" style="width: {{ '%.2f'|format(summary.bands.red * 100 / summary.total) }}%"></span>{% endif %}
+    {% if summary.bands.amber %}<span class="seg-amber" style="width: {{ '%.2f'|format(summary.bands.amber * 100 / summary.total) }}%"></span>{% endif %}
+    {% if summary.bands.pale %}<span class="seg-pale" style="width: {{ '%.2f'|format(summary.bands.pale * 100 / summary.total) }}%"></span>{% endif %}
+    {% if ok_count > 0 %}<span class="seg-ok" style="width: {{ '%.2f'|format(ok_count * 100 / summary.total) }}%"></span>{% endif %}
+  </div>
+  {% endif %}
+
+  <div class="legend-wrap">
+    <div class="hero-inner">
+      <div class="legend">
+        {% if calibrated %}
+        <span class="w red">high uncertainty (confidence &lt; 0.5)</span>
+        <span class="w amber">medium (0.5 to 0.8)</span>
+        <span class="w pale">low (above 0.8)</span>
+        <span>unanimous but uncertain tokens are flagged too</span>
+        <span>unmarked = agreed and confident</span>
+        {% else %}
+        <span class="w red">agreement &lt; 0.5</span>
+        <span class="w amber">0.5 to 0.8</span>
+        <span class="w pale">above 0.8, below 1.0</span>
+        <span>unmarked = every backend agreed</span>
+        {% endif %}
+        {% if summary.confirmed %}<span class="w confirmed">you confirmed this reading</span>{% endif %}
+        <span class="keys">{{ "n / p step through flagged words" if calibrated else "n / p step through the disagreements" }}</span>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -147,36 +1046,57 @@
   <code>blank</code> in <code>agreement.json</code>.</p>
 {% else %}
   <div class="layout">
-    <div class="text">
-      {% for entry in lines %}
-      <span class="ln" data-n="{{ entry.number if entry.number else '' }}">
-        {%- for slot in entry.slots %}
-        <span class="w {{ slot.band }}{{ ' empty' if slot.empty }}{{ ' confirmed' if slot.confirmed }}"
-              {% if slot.band != 'ok' %}data-slot="{{ slot.i }}" tabindex="0" role="button"
-              title="{% if slot.uncertainty is not none %}uncertainty {{ '%.2f'|format(slot.uncertainty) }} · agreement {{ '%.2f'|format(slot.agreement) }}{% if slot.agreement == 1.0 %} (unanimous but uncertain){% endif %}{% else %}agreement {{ '%.2f'|format(slot.agreement) }}{% endif %}"{% endif %}>{{ slot.text }}</span>
-        {%- endfor %}
-      </span>
-      {% endfor %}
+    <div class="card text-card">
+      <div class="text-toolbar">
+        <span class="sec-title">01 / CONSENSUS TRANSCRIPT</span>
+        <div class="toolbar-controls">
+          <div class="seg-bar" role="group" aria-label="Highlight band filter">
+            <button type="button" class="seg-opt active" data-band-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="seg-opt" data-band-filter="red" aria-pressed="false">Red</button>
+            <button type="button" class="seg-opt" data-band-filter="amber" aria-pressed="false">Amber</button>
+            <button type="button" class="seg-opt" data-band-filter="pale" aria-pressed="false">Pale</button>
+          </div>
+          <button type="button" class="step-btn" id="step-prev" title="Previous flagged word (p)">&larr; Prev</button>
+          <button type="button" class="step-btn" id="step-next" title="Next flagged word (n)">Next &rarr;</button>
+          <input type="search" id="find-input" class="search-input" placeholder="Find word (/)" aria-label="Find word in transcript">
+        </div>
+      </div>
+      <div class="text">
+        {% for entry in lines %}
+        <span class="ln" data-n="{{ entry.number if entry.number else '' }}">
+          {%- for slot in entry.slots %}
+          <span class="w {{ slot.band }}{{ ' empty' if slot.empty }}{{ ' confirmed' if slot.confirmed }}"
+                {% if slot.band != 'ok' %}data-slot="{{ slot.i }}" tabindex="0" role="button"
+                title="{% if slot.uncertainty is not none %}uncertainty {{ '%.2f'|format(slot.uncertainty) }} · agreement {{ '%.2f'|format(slot.agreement) }}{% if slot.agreement == 1.0 %} (unanimous but uncertain){% endif %}{% else %}agreement {{ '%.2f'|format(slot.agreement) }}{% endif %}"{% endif %}>{{ slot.text }}</span>
+          {%- endfor %}
+        </span>
+        {% endfor %}
+      </div>
     </div>
-    <aside>
-      <h2 id="panel-title">Pick a highlighted word</h2>
-      <div id="panel-empty">{% if calibrated %}Every highlighted word disagreed across backends or had
-        low calibrated confidence (including unanimous-but-uncertain tokens).{% else %}Every highlighted
-        word is one the backends read differently.{% endif %}
-        Click one to see the page image and what each model returned.</div>
-      <div id="panel" hidden>
-        <div id="crop-wrap"><img id="crop" alt="Cropped region of the page"><div id="crop-box"></div></div>
-        <p id="no-crop" class="warn" hidden>No crop for this word. manyhands could not find its line on the page image.</p>
-        <table>
-          <thead><tr><th scope="col">backend</th><th scope="col">reading (click to accept)</th></tr></thead>
-          <tbody id="rows"></tbody>
-        </table>
-        <form id="custom-form" class="custom-form">
-          <label for="custom-reading">Custom reading</label>
-          <input id="custom-reading" type="text" autocomplete="off" placeholder="Type reading and press Enter">
-          <button type="submit" class="btn primary">Accept</button>
-          <button type="button" id="revert-btn" class="btn" hidden>Revert</button>
-        </form>
+
+    <aside class="card">
+      <div class="inspector-head">
+        <h2 id="panel-title">Pick a highlighted word</h2>
+      </div>
+      <div class="inspector-body">
+        <div id="panel-empty">{% if calibrated %}Every highlighted word disagreed across backends or had
+          low calibrated confidence (including unanimous-but-uncertain tokens).{% else %}Every highlighted
+          word is one the backends read differently.{% endif %}
+          Click one to see the page image and what each model returned.</div>
+        <div id="panel" hidden>
+          <div id="crop-wrap"><img id="crop" alt="Cropped region of the page"><div id="crop-box"></div></div>
+          <p id="no-crop" class="warn" hidden>No crop for this word. manyhands could not find its line on the page image.</p>
+          <table>
+            <thead><tr><th scope="col">backend</th><th scope="col">reading (click to accept)</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <form id="custom-form" class="custom-form">
+            <label for="custom-reading">Custom reading</label>
+            <input id="custom-reading" type="text" autocomplete="off" placeholder="Type reading and press Enter">
+            <button type="submit" class="btn primary">Accept</button>
+            <button type="button" id="revert-btn" class="btn" hidden>Revert</button>
+          </form>
+        </div>
       </div>
       <div class="review-actions">
         <span id="review-count" aria-live="polite">0 reviewed</span>
@@ -188,46 +1108,106 @@
 {% endif %}
 </main>
 
-<footer>
-  {% if dropped %}
-  <h2>Backends kept out of this page's vote</h2>
-  {% for name, reason in dropped.items() %}
-  <div class="warn"><b>{{ name }}</b> · {{ reason }}</div>
-  {% endfor %}
-  {% endif %}
-  {% if notes %}
-  <h2>Notes</h2>
-  <ul>
-    {% for name, items in notes.items() %}{% for note in items %}
-    <li><b>{{ name }}</b> · {{ note }}</li>
-    {% endfor %}{% endfor %}
-  </ul>
-  {% endif %}
-  <h2>Timings</h2>
-  <ul>
-    {% for name, seconds in timings.items() %}
-    <li>{{ name }} · {{ seconds }}s</li>
+<footer id="report-footer">
+  <div class="footer-panel">
+    {% if dropped %}
+    <h2>Backends kept out of this page's vote</h2>
+    {% for name, reason in dropped.items() %}
+    <div class="warn"><b>{{ name }}</b> · {{ reason }}</div>
     {% endfor %}
-  </ul>
-  <h2>Limits</h2>
-  <ul>
-    <li>Crops are located by manyhands' own line-band detection, because the backends
-      return text and not coordinates. The vertical band is measured; the position along
-      the line is proportional to the characters before it, so treat the box as a pointer
-      rather than a measurement.</li>
-    <li>Multi-column and table pages are aligned per detected line block. v1 does not
-      reconstruct a cross-column reading order.</li>
-    <li>Agreement is agreement between models, not accuracy. Models that share a base
-      model can be wrong together.</li>
-  </ul>
-  <p>manyhands {{ version }} · generated {{ generated }}</p>
+    {% endif %}
+    {% if notes %}
+    <h2>Notes</h2>
+    <ul>
+      {% for name, items in notes.items() %}{% for note in items %}
+      <li><b>{{ name }}</b> · {{ note }}</li>
+      {% endfor %}{% endfor %}
+    </ul>
+    {% endif %}
+    <h2>Timings</h2>
+    <ul class="timings-list">
+      {% for name, seconds in timings.items() %}
+      <li>{{ name }} · {{ seconds }}s</li>
+      {% endfor %}
+    </ul>
+    <h2>Limits</h2>
+    <ul>
+      <li>Crops are located by manyhands' own line-band detection, because the backends
+        return text and not coordinates. The vertical band is measured; the position along
+        the line is proportional to the characters before it, so treat the box as a pointer
+        rather than a measurement.</li>
+      <li>Multi-column and table pages are aligned per detected line block. v1 does not
+        reconstruct a cross-column reading order.</li>
+      <li>Agreement is agreement between models, not accuracy. Models that share a base
+        model can be wrong together.</li>
+    </ul>
+  </div>
+  <div class="footer-credit" data-hide-embed>
+    <span>manyhands {{ version }} · generated {{ generated }}</span>
+    <span>Christo Bosch / Booyaka101 · Zero CDN, offline-first report</span>
+  </div>
 </footer>
+
+<div class="shortcuts-popover hidden" id="shortcuts-popover" role="dialog" aria-label="Keyboard shortcuts">
+  <h2><span>Shortcuts</span><button type="button" class="icon-btn" id="shortcuts-close" aria-label="Close shortcuts">&times;</button></h2>
+  <div class="shortcut-row"><span>Next flagged word</span><kbd>n</kbd></div>
+  <div class="shortcut-row"><span>Previous flagged word</span><kbd>p</kbd></div>
+  <div class="shortcut-row"><span>Open focused word</span><kbd>Enter</kbd></div>
+  <div class="shortcut-row"><span>Find word in transcript</span><kbd>/</kbd></div>
+  <div class="shortcut-row"><span>Toggle shortcuts</span><kbd>?</kbd></div>
+  <div class="shortcut-row"><span>Close popover / clear find</span><kbd>Esc</kbd></div>
+</div>
 
 <script id="report-meta" type="application/json">{{ report_meta|script_json }}</script>
 <script id="slot-data" type="application/json">{{ slot_data|script_json }}</script>
 <script id="crop-data" type="application/json">{{ crops|script_json }}</script>
 <script>
 (function () {
+  var themeBtn = document.getElementById('theme-toggle');
+  var iconSun = document.getElementById('icon-sun');
+  var iconMoon = document.getElementById('icon-moon');
+
+  function currentTheme() {
+    var t = document.documentElement.dataset.theme;
+    if (t === 'dark' || t === 'light') return t;
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  function syncThemeUI() {
+    var dark = currentTheme() === 'dark';
+    if (iconSun) iconSun.classList.toggle('hidden', !dark);
+    if (iconMoon) iconMoon.classList.toggle('hidden', dark);
+    if (themeBtn) themeBtn.title = dark ? 'Switch to Pure Paper (light)' : 'Switch to Crisp Obsidian (dark)';
+  }
+  syncThemeUI();
+
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      var next = currentTheme() === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try { window.localStorage.setItem('booyaka:theme', next); } catch (_) {}
+      syncThemeUI();
+    });
+  }
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== window.location.origin) return;
+    var msg = ev.data;
+    if (msg && msg.type === 'booyaka:theme' && (msg.theme === 'dark' || msg.theme === 'light')) {
+      document.documentElement.dataset.theme = msg.theme;
+      syncThemeUI();
+    }
+  });
+
+  var shortcutsPop = document.getElementById('shortcuts-popover');
+  function toggleShortcuts(force) {
+    if (!shortcutsPop) return;
+    var next = typeof force === 'boolean' ? force : shortcutsPop.classList.contains('hidden');
+    shortcutsPop.classList.toggle('hidden', !next);
+  }
+  var shortcutsToggle = document.getElementById('shortcuts-toggle');
+  var shortcutsClose = document.getElementById('shortcuts-close');
+  if (shortcutsToggle) shortcutsToggle.addEventListener('click', function () { toggleShortcuts(); });
+  if (shortcutsClose) shortcutsClose.addEventListener('click', function () { toggleShortcuts(false); });
+
   const reportMeta = JSON.parse(document.getElementById('report-meta').textContent);
   const slots = JSON.parse(document.getElementById('slot-data').textContent);
   const crops = JSON.parse(document.getElementById('crop-data').textContent);
@@ -244,17 +1224,30 @@
   const reviewCount = document.getElementById('review-count');
   const downloadTxtBtn = document.getElementById('download-txt');
   const exportJsonBtn = document.getElementById('export-json');
-  if (!panel) return;
+  const findInput = document.getElementById('find-input');
+  const stepPrevBtn = document.getElementById('step-prev');
+  const stepNextBtn = document.getElementById('step-next');
+
+  if (!panel) {
+    document.addEventListener('keydown', function (event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'Escape') toggleShortcuts(false);
+      else if (event.key === '?') { event.preventDefault(); toggleShortcuts(); }
+    });
+    return;
+  }
 
   const storageKey = 'manyhands-review:' + reportMeta.stem + ':' + reportMeta.slot_count;
   const reviews = loadReviews();
   const flagged = Array.prototype.slice.call(document.querySelectorAll('[data-slot]'));
+  const allWords = Array.prototype.slice.call(document.querySelectorAll('.text .w'));
   const nodeBySlot = {};
   flagged.forEach(function (node) { nodeBySlot[node.dataset.slot] = node; });
 
   let selected = null;
   let selectedId = null;
   let placeCurrentCrop = null;
+  let activeBand = 'all';
 
   window.addEventListener('resize', function () {
     if (placeCurrentCrop) placeCurrentCrop();
@@ -470,6 +1463,31 @@
       });
   }
 
+  function applyHighlightFilters() {
+    const q = findInput ? findInput.value.trim().toLowerCase() : '';
+    allWords.forEach(function (wordEl) {
+      const matchesBand = activeBand === 'all' || wordEl.classList.contains(activeBand);
+      const matchesQuery = !q || wordEl.textContent.toLowerCase().indexOf(q) !== -1;
+      const dim = (activeBand !== 'all' && !matchesBand) || (q && !matchesQuery);
+      wordEl.classList.toggle('dimmed', Boolean(dim));
+      wordEl.classList.toggle('match-hit', Boolean(q && matchesQuery));
+    });
+  }
+
+  document.querySelectorAll('[data-band-filter]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      activeBand = btn.dataset.bandFilter;
+      document.querySelectorAll('[data-band-filter]').forEach(function (b) {
+        const on = b.dataset.bandFilter === activeBand;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+      applyHighlightFilters();
+    });
+  });
+
+  if (findInput) findInput.addEventListener('input', applyHighlightFilters);
+
   Object.keys(reviews).forEach(function (id) {
     const item = reviews[id];
     if (
@@ -517,22 +1535,44 @@
   });
 
   function step(by) {
-    if (!flagged.length) return;
-    const at = selected ? flagged.indexOf(selected) : (by > 0 ? -1 : 0);
-    const node = flagged[(at + by + flagged.length) % flagged.length];
+    const pool = activeBand === 'all'
+      ? flagged
+      : flagged.filter(function (n) { return n.classList.contains(activeBand); });
+    if (!pool.length) return;
+    const idx = selected ? pool.indexOf(selected) : -1;
+    const at = idx !== -1 ? idx : (by > 0 ? -1 : 0);
+    const node = pool[(at + by + pool.length) % pool.length];
     show(node.dataset.slot, node);
     node.scrollIntoView({ block: 'center' });
     node.focus({ preventScroll: true });
   }
 
+  if (stepPrevBtn) stepPrevBtn.addEventListener('click', function () { step(-1); });
+  if (stepNextBtn) stepNextBtn.addEventListener('click', function () { step(1); });
+
   document.addEventListener('keydown', function (event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target;
+    if (event.key === 'Escape') {
+      toggleShortcuts(false);
+      if (findInput && document.activeElement === findInput && findInput.value) {
+        findInput.value = '';
+        applyHighlightFilters();
+      }
+      return;
+    }
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
       return;
     }
     if (event.key === 'n') step(1);
     else if (event.key === 'p') step(-1);
+    else if (event.key === '/' && findInput) {
+      event.preventDefault();
+      findInput.focus();
+    } else if (event.key === '?') {
+      event.preventDefault();
+      toggleShortcuts();
+    }
   });
 })();
 </script>

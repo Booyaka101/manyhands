@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-1-light.svg"><img alt="Quick Start" src=".github/assets/btn-1-dark.svg" height="34"></picture></a>&nbsp;&nbsp;
-  <a href="https://github.com/Booyaka101/manyhands/releases/tag/v1.2.0"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg"><img alt="Release v1.2.0" src=".github/assets/btn-2-dark.svg" height="34"></picture></a>&nbsp;&nbsp;
+  <a href="https://github.com/Booyaka101/manyhands/releases/tag/v1.3.0"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg"><img alt="Release v1.3.0" src=".github/assets/btn-2-dark.svg" height="34"></picture></a>&nbsp;&nbsp;
   <a href="https://pypi.org/project/manyhands/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg"><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-3-light.svg"><img alt="PyPI Package" src=".github/assets/btn-3-dark.svg" height="34"></picture></a>
 </p>
 
@@ -423,7 +423,7 @@ Each failure mode has a defined behaviour:
 
 **Run it on your own material.** Eight scored pages from two French documents is thin evidence. If you have an HTR-United dataset or any folder with ALTO or PAGE-XML ground truth, run `manyhands eval` and open an issue with your error-capture rate, flag rate, hand description, and backends.
 
-**Status.** `1.2.0`, and the trove classifier still says Beta. Everything documented here runs and is covered by tests; the empirical evidence remains eight scored pages on one GPU.
+**Status.** `1.3.0`, and the trove classifier still says Beta. Everything documented here runs and is covered by tests; the empirical evidence remains eight scored pages on one GPU.
 
 **Development:**
 
