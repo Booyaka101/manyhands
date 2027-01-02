@@ -1539,7 +1539,8 @@
       ? flagged
       : flagged.filter(function (n) { return n.classList.contains(activeBand); });
     if (!pool.length) return;
-    const at = selected ? pool.indexOf(selected) : (by > 0 ? -1 : 0);
+    const idx = selected ? pool.indexOf(selected) : -1;
+    const at = idx !== -1 ? idx : (by > 0 ? -1 : 0);
     const node = pool[(at + by + pool.length) % pool.length];
     show(node.dataset.slot, node);
     node.scrollIntoView({ block: 'center' });
